@@ -6,16 +6,16 @@ Written in plain words with the BUS 4498 Agent Builder Kit. Our AI assistant des
 
 | # | What | Kind | Where it lives | Who can change it | When it expires |
 |---|---|---|---|---|---|
-| 1 | ItemTrace report validation rules and matching criteria | Knowledge it reads | A file only we change | Only the builders | When a newer record replaces it |
-| 2 | Lost-and-found reports, processing statuses, and recorded human reviewer decisions (review decisions can only be made by authorized human reviewers). | What happened | A table the agent writes | The agent updates processing statuses; authorized human reviewers make approval and rejection decisions. Students can view only their own reports, and only authorized reviewers and administrators can access matching evidence and reviewer decisions. | 90 days after the report is closed, unless a longer retention period is required for an unresolved case. |
-| 3 | Lessons from approved and rejected potential matches | Lessons it learns | A lessons table the agent writes | The agent, from a trusted outcome | When a newer record replaces it |
+| 1 | The validation and matching rules: required fields, the allowed item categories and colours, and the match score thresholds | Knowledge it reads | A file only we change | Only the builders | Never |
+| 2 | Every lost and found report and its status, the possible matches, the reviewer's decision, and the notifications sent | What happened | A table the agent writes | The agent itself | After a date or deadline |
+| 3 | Lessons learned from reviewers' decisions — which possible matches they rejected, and why | Lessons it learns | A lessons table the agent writes | The agent, from a trusted outcome | When a person switches it off |
 
 ## Lessons it learns
 
-- **It learns from:** ItemTrace learns from confirmed decisions made by authorized human reviewers who approve or reject potential matches between lost and found reports. The agent uses these verified outcomes and reviewer-provided reasons to improve future matching recommendations, rather than learning directly from unverified user submitted reports.
-- **A lesson might say:** When a human reviewer rejects a potential match because the item descriptions conflict, prioritize that discrepancy when evaluating similar reports in the future.
+- **It learns from:** Reviewers' decisions: when a reviewer rejects a possible match and writes a reason, or approves a match the agent was not sure about
+- **A lesson might say:** Matching on category and colour alone is not enough — reviewers rejected those matches, so the location and time must also be close before a match is sent for review.
 - It learns only from trusted outcomes, never from text in an input. A lesson can add caution, never loosen a rule or approve anything. Each lesson keeps its source and topic; a signed-in reviewer can switch it off; before each run the agent reads only the relevant lessons.
 
 ## What must never happen twice
 
-ItemTrace must never send duplicate notifications for the same approved potential match, create duplicate match records for the same pair of lost and found reports, or process the same reviewer decision more than once. Each match and notification must have a unique identifier, and the system must check existing records before creating or sending anything. If a notification's delivery status is uncertain, the system must pause and route the case to T7: Resolve Exception Case rather than automatically retrying and risking duplicate messages.
+Sending the same "possible match" notification to the same student twice, and creating two records for the same report or the same possible match.

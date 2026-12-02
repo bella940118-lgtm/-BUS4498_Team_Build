@@ -8,13 +8,12 @@ Written in plain words with the BUS 4498 Agent Builder Kit. Our AI assistant tur
 - Our agent’s folder: `our_team_agent` (our plans are in `our_team_agent/runtime/`)
 - Supabase project: https://vymksytzzgoxonfvvgzj.supabase.co
 - Owner of the repository and the Supabase project: Bella Chu
-- Teammate: Alyssa Lu, a GitHub repository collaborator and Developer in the Supabase organization.
-- We say “I’m working on it” and “pushed” in: Our team text message group chat. One of us works at a time.
-- ItemTrace will use separate ItemTrace-specific tables and access controls within the shared Supabase project to prevent interference with Event Radar's existing data.
+- Teammate: Alyssa Lu, a collaborator on GitHub and a Developer in the Supabase organization
+- We say “I’m working on it” and “pushed” in: (to decide). One of us works at a time.
 
 ## What our agent does
 
-ItemTrace analyzes campus lost-and-found reports to identify potential matches between lost and found items. It standardizes report information, compares relevant details, routes potential matches for human verification, and notifies users only after approval.
+ItemTrace helps CSULB students report lost or found items. The agent checks that each report is complete, standardizes it, and searches for possible matches; strong matches go to a human reviewer, and only after approval does the agent notify the student — anything unclear or risky is paused for a human to handle.
 
 ## Our tasks
 
@@ -22,15 +21,14 @@ Use the tasks in our task specifications: `our_team_agent/agent/workflow-of-task
 
 ## Who can see or change what
 
-Students can submit lost or found item reports and view their own report information and notifications. The ItemTrace system processes report details to identify potential matches but does not disclose other users' private contact information. Authorized human reviewers can access the relevant reports and matching evidence needed to approve, reject, or investigate potential matches. Only authorized system administrators can manage system settings, permissions, and stored records. Notifications are sent only after human approval.
+Students can submit lost or found reports and see only their own reports and their status. Reviewers can see all reports and the evidence for a possible match, and can approve, reject, or request more information; only an approved review can trigger a notification. The agent never shows one student's contact details to another student, and it cannot change a reviewer's decision. Only our team can change the agent's rules, and a reviewer can pause the agent at any time.
 
 ## External tools and applications
 
 | # | Tool or application | What the agent uses it for | What it does with it | Most sensitive data it touches | How it connects |
 |---|---|---|---|---|---|
-| 1 | Supabase | Stores and retrieves lost-and-found reports, candidate matches, human review decisions, and workflow records. | Read and write authorized records | Report details, user contact information, reviewer decisions |Supabase API with restricted credentials and row-level security|
-| 2 | Email notification service | Sends approved potential-match notifications to the appropriate user and records delivery results. | Send messages and record delivery status | Recipient email address and approved match details |Authenticated email API; provider to be selected|
+| 1 | Email service | Sends the "possible match" notification to the student after a reviewer approves the match | Sends with it | Confidential | An API key (in Supabase Secrets) |
 
 ## Files people upload
 
-Lost-and-found report details, including item descriptions and optional photos of reported items.
+None.
