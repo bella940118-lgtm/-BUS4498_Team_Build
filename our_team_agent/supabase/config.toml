@@ -1,0 +1,8 @@
+project_id = "itemtrace"
+
+[functions.itemtrace-agent]
+verify_jwt = false
+static_files = [
+  "./functions/itemtrace-agent/t4-skill/SKILL.md",
+  "./functions/itemtrace-agent/t4-skill/scoring-rules.json",
+]

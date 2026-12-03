@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ItemTrace · Report an item</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body class="bg-stone-50 text-neutral-950 antialiased">
+  <header class="border-b-4 border-amber-400 bg-neutral-950 text-white">
+    <div class="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
+      <a class="flex items-center gap-3 text-white no-underline" href="index.html" aria-label="ItemTrace home"><span class="flex h-10 w-10 items-center justify-center rounded bg-amber-400 text-sm font-black tracking-tight text-neutral-950">IT</span><span><strong class="block text-lg leading-5">ItemTrace</strong><span class="block text-xs text-stone-300">Lost &amp; found reporting</span></span></a>
+      <span class="hidden border-l border-stone-600 pl-4 text-xs font-semibold uppercase tracking-[.16em] text-amber-300 sm:block">CSULB campus service preview</span>
+    </div>
+  </header>
+  <main class="mx-auto max-w-7xl px-5 pb-16 sm:px-8">
+    <section class="border-b border-stone-200 py-10 sm:py-14" aria-labelledby="page-title">
+      <div class="max-w-3xl"><p class="mb-3 text-xs font-bold uppercase tracking-[.2em] text-amber-700">Campus lost &amp; found</p><h1 id="page-title" class="text-4xl font-black tracking-tight text-neutral-950 sm:text-5xl">Report a lost or found item</h1><p class="mt-5 max-w-2xl text-base leading-7 text-stone-700 sm:text-lg">Tell us what happened and keep your report ID. ItemTrace checks the details and shows the next step, with a reviewer involved when information is missing.</p></div>
+      <div class="mt-7 flex items-start gap-3 rounded-lg border-l-4 border-amber-400 bg-amber-50 px-4 py-3 text-sm leading-6 text-stone-800" id="mode-notice"><span aria-hidden="true" class="mt-0.5 font-black text-amber-700">!</span><span><strong>Synthetic local preview.</strong> Reports stay in the preview server's memory until it stops. No email is sent.</span></div>
+    </section>
+    <div class="mt-8 grid items-start gap-7 lg:grid-cols-[minmax(0,1.6fr)_minmax(290px,.8fr)]">
+      <section class="rounded-xl border border-stone-200 bg-white shadow-sm" aria-labelledby="report-heading">
+        <div class="border-b border-stone-200 px-5 py-6 sm:px-8"><p class="text-xs font-bold uppercase tracking-[.18em] text-amber-700">Step 1 of 2 · New report</p><h2 id="report-heading" class="mt-2 text-2xl font-bold tracking-tight">Tell us what happened</h2><p class="mt-2 text-sm leading-6 text-stone-600">Choose the report type, then describe the item and where you last saw it.</p></div>
+        <form id="report-form" novalidate class="space-y-6 px-5 py-7 sm:px-8">
+          <fieldset><legend class="mb-3 text-sm font-bold text-neutral-950">What are you reporting?</legend><p class="mb-4 text-sm text-stone-600">Select the path that fits your situation.</p><div class="grid gap-3 sm:grid-cols-2"><label class="entry-card flex cursor-pointer items-start gap-3 rounded-lg border-2 border-stone-300 p-4"><input id="lost-option" type="radio" name="report_type" value="lost" checked class="mt-1 h-4 w-4 accent-amber-500"><span><strong class="block text-base">I lost an item</strong><span class="mt-1 block text-sm leading-5 text-stone-600">Start a lost item report.</span></span></label><label class="entry-card flex cursor-pointer items-start gap-3 rounded-lg border-2 border-stone-300 p-4"><input id="found-option" type="radio" name="report_type" value="found" class="mt-1 h-4 w-4 accent-amber-500"><span><strong class="block text-base">I found an item</strong><span class="mt-1 block text-sm leading-5 text-stone-600">Start a found item report.</span></span></label></div></fieldset>
+          <div class="grid gap-5 sm:grid-cols-2"><label class="field-label">Item type <span class="field-help" id="item-type-help">Name the item, such as a backpack or keys.</span><input class="field-control" name="item_type" maxlength="120" placeholder="e.g. backpack" autocomplete="off" aria-describedby="item-type-help"></label><label class="field-label">Date <span class="field-help" id="date-help">When was it lost or found?</span><input class="field-control" name="occurred_on" type="date" aria-describedby="date-help"></label></div>
+          <label class="field-label">Description <span class="field-help" id="description-help">Include colour, markings, and details that help identify the item.</span><textarea class="field-control" name="description" maxlength="2000" rows="4" placeholder="e.g. Black backpack with a red zipper" aria-describedby="description-help"></textarea></label>
+          <div class="grid gap-5 sm:grid-cols-2"><label class="field-label">Location <span class="field-help" id="location-help">Where did you last see or find it?</span><input class="field-control" name="location" maxlength="240" placeholder="e.g. library entrance" aria-describedby="location-help"></label><label class="field-label">Approximate time <span class="field-help" id="time-help">Your best estimate is fine.</span><input class="field-control" name="occurred_at" type="time" aria-describedby="time-help"></label></div>
+          <div class="grid gap-5 sm:grid-cols-2"><label class="field-label">Contact method <span class="field-help" id="contact-method-help">Email is supported in this preview.</span><select class="field-control" name="contact_method" aria-describedby="contact-method-help"><option value="email">Email</option></select></label><label class="field-label">Your email <span class="field-help" id="email-help">Use a fictional example.edu or example.com address here.</span><input class="field-control" name="contact_value" type="email" placeholder="you@example.edu" aria-describedby="email-help"></label></div>
+          <div class="rounded-lg bg-stone-100 p-4 text-sm leading-6 text-stone-700">Missing or invalid details are saved for a reviewer to follow up. The agent does not fill them in.</div>
+          <button type="submit" class="primary-button w-full sm:w-auto">Save report <span aria-hidden="true">→</span></button>
+        </form>
+      </section>
+      <aside class="rounded-xl border border-stone-200 bg-white shadow-sm lg:sticky lg:top-6" aria-labelledby="status-heading"><div class="border-b border-stone-200 px-5 py-6 sm:px-7"><p class="text-xs font-bold uppercase tracking-[.18em] text-amber-700">Step 2 of 2 · Your status</p><h2 id="status-heading" class="mt-2 text-2xl font-bold tracking-tight">What happens next</h2></div><div id="result" class="empty px-5 py-8 sm:px-7"><div class="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-xl font-bold text-amber-800" aria-hidden="true">✓</div><h3 class="text-lg font-bold">No report yet</h3><p class="mt-2 text-sm leading-6 text-stone-600">After you save, you’ll see its ID, validation result, and next step here.</p></div><div class="border-t border-stone-200 px-5 py-6 sm:px-7"><h3 class="text-sm font-bold">A human checkpoint is built in</h3><p class="mt-2 text-sm leading-6 text-stone-600">Incomplete reports wait for a reviewer. A reviewer may pause processing while intake stays open.</p></div></aside>
+    </div>
+    <section class="mt-8 rounded-xl border border-amber-200 bg-amber-50 px-5 py-5 sm:px-7"><p class="text-xs font-bold uppercase tracking-[.16em] text-amber-800">For the G2 review team</p><p class="mt-2 text-sm leading-6 text-stone-700">Try a backpack and a bag report, then use the reviewer page to pause and resume processing. This preview uses synthetic data only. <a class="font-bold underline decoration-amber-500 underline-offset-4" href="review.html">Open the synthetic reviewer view</a>.</p></section>
+  </main>
+</body>
+</html>

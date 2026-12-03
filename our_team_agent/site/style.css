@@ -1,0 +1,52 @@
+/* Tailwind handles page layout and type scale. These rules cover controls and content created by the existing scripts. */
+:root{font-family:Arial,Helvetica,sans-serif;color:#171717;background:#fafaf9}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0}
+[hidden]{display:none!important}
+a{color:inherit}
+a:hover{text-decoration-thickness:2px}
+.entry-card:has(input:checked){border-color:#d99a00;background:#fffbeb;box-shadow:inset 0 0 0 1px #d99a00}
+.entry-card:focus-within{outline:3px solid #fbbf24;outline-offset:2px}
+.field-label{display:flex;flex-direction:column;gap:.5rem;font-size:.875rem;font-weight:700;color:#171717}
+.field-help{display:block;font-size:.8125rem;font-weight:400;line-height:1.4;color:#57534e}
+.field-control{display:block;width:100%;min-width:0;min-height:2.875rem;padding:.7rem .85rem;border:1px solid #a8a29e;border-radius:.5rem;background:white;color:#171717;font:inherit;font-weight:400}
+textarea.field-control{resize:vertical;min-height:7rem}
+.field-control::placeholder{color:#78716c}
+.field-control:focus{outline:3px solid #fbbf24;outline-offset:1px;border-color:#92400e}
+.field-control[aria-invalid=true]{border-color:#b91c1c;background:#fef2f2}
+.field-control[aria-invalid=true]:focus{outline-color:#fca5a5}
+.field-error{display:block;margin-top:.1rem;color:#991b1b;font-size:.8125rem;font-weight:700;line-height:1.35}
+.primary-button,.secondary-button,#result button{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;min-height:2.9rem;padding:.7rem 1.15rem;border-radius:.5rem;font:inherit;font-size:.875rem;font-weight:800;text-align:center;cursor:pointer;transition:background-color .15s ease,box-shadow .15s ease}
+.primary-button,#result button{border:1px solid #171717;background:#171717;color:#fff}
+.primary-button:hover,#result button:hover{background:#3f3f46}
+.secondary-button{border:1px solid #78716c;background:#fff;color:#171717}
+.secondary-button:hover{background:#f5f5f4}
+.primary-button:focus-visible,.secondary-button:focus-visible,#result button:focus-visible{outline:3px solid #fbbf24;outline-offset:2px}
+button:disabled{cursor:wait;opacity:.6}
+.switch-row{display:flex;align-items:center;justify-content:space-between;gap:1rem;cursor:pointer}
+.status-message:not(:empty){padding:.75rem 1rem;border-left:4px solid #d99a00;border-radius:.25rem;background:#fffbeb;color:#44403c;font-size:.875rem;line-height:1.5}
+.filter-chip{display:inline-flex;align-items:center;gap:.45rem;min-height:2.25rem;padding:.4rem .75rem;border:1px solid #a8a29e;border-radius:999px;background:#fff;color:#44403c;font-size:.8125rem;font-weight:700;cursor:pointer}
+.filter-chip:has(input:checked){border-color:#171717;background:#171717;color:#fff}
+.filter-chip input{accent-color:#fbbf24}
+#result{display:flex;flex-direction:column;align-items:flex-start;gap:.85rem}
+#result h3{font-size:1.125rem;font-weight:800;line-height:1.35}
+#result p{font-size:.875rem;line-height:1.6;color:#57534e}
+#result .result-id{padding:.4rem .65rem;border:1px solid #e7e5e4;border-radius:.35rem;background:#f5f5f4;color:#292524;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8125rem;font-weight:700}
+.result-badge{display:inline-flex;align-items:center;border-radius:999px;padding:.35rem .7rem;background:#dcfce7;color:#14532d;font-size:.75rem;font-weight:800;line-height:1.4}
+.result-badge.held{background:#fef3c7;color:#78350f}
+#result .errors{padding-left:1.2rem;color:#991b1b;font-size:.8125rem;line-height:1.5}
+#result button{margin-top:.25rem}
+#result>div:not(:first-child){font-size:.875rem;line-height:1.5;color:#44403c}
+.queue-card{padding:1.1rem;border:1px solid #e7e5e4;border-left:4px solid #fbbf24;border-radius:.6rem;background:#fff;box-shadow:0 1px 3px #0000000a}
+.queue-card::before{content:"Pending validation";display:inline-block;margin-bottom:.6rem;border-radius:999px;background:#fef3c7;padding:.3rem .6rem;color:#78350f;font-size:.7rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+#review-queue .queue-card::before{content:"Pending match review"}
+.queue-card h3{font-size:1rem;font-weight:800;line-height:1.4;overflow-wrap:anywhere}
+.queue-card p{margin-top:.3rem;color:#57534e;font-size:.875rem;line-height:1.5}
+.queue-card ul{margin-top:.8rem;padding-left:1.1rem;color:#9a3412;font-size:.8125rem;line-height:1.6}
+.report-card{min-width:0;padding:1.1rem;border:1px solid #e7e5e4;border-radius:.6rem;background:#fff;box-shadow:0 1px 3px #0000000a}
+.report-card h3{font-size:1rem;font-weight:800;overflow-wrap:anywhere}
+.report-card p,.report-card li{font-size:.8125rem;line-height:1.5;color:#57534e;overflow-wrap:anywhere}
+.report-card ol{margin-top:.5rem;padding-left:1.2rem;list-style:decimal}
+@media(max-width:640px){.primary-button,.secondary-button{width:100%}.entry-card{min-height:5.5rem}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.primary-button,.secondary-button,#result button{transition:none}}

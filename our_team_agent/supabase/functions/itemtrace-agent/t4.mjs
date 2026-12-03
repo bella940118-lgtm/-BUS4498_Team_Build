@@ -1,0 +1,71 @@
+// T4 runtime. The deployment bundle contains byte-for-byte copies of the builder-owned skill.
+const skillUrl = new URL('./t4-skill/SKILL.md', import.meta.url);
+const rulesUrl = new URL('./t4-skill/scoring-rules.json', import.meta.url);
+
+export async function scoreCandidate(newReport, candidate, modelAssessment = null) {
+  // Deliberately read both files before every score, including each candidate in a batch.
+  const [skill, rulesText] = await Promise.all([Deno.readTextFile(skillUrl), Deno.readTextFile(rulesUrl)]);
+  if (!skill.includes('Before **each** candidate score')) throw new Error('T4 skill contract unavailable');
+  const rules = JSON.parse(rulesText);
+  if (!rules.version || !rules.weights) throw new Error('T4 scoring rules unavailable');
+  const left = newReport.standardized;
+  const evidence = [];
+  const contradictions = [];
+  const unknowns = [];
+  let score = 0;
+  if (left.category === candidate.category) { score += rules.weights.category; evidence.push(`Same category: ${left.category}`); }
+  else contradictions.push(`Different categories: ${left.category} / ${candidate.category}`);
+  const tokens = value => new Set((String(value || '').toLowerCase().match(/[a-z]+/g) || [])
+    .filter(x => x.length > 2 && !rules.description_stop_words.includes(x)));
+  const a = tokens(left.normalized_description), b = tokens(candidate.description);
+  const shared = [...a].filter(x => b.has(x));
+  const colours = (left.colours || []).filter(x => (candidate.colours || []).includes(x));
+  const descriptive = [...new Set([...shared,...colours])];
+  if (descriptive.length) { score += rules.weights.description; evidence.push(`Shared description: ${descriptive.join(', ')}`); }
+  else if (modelAssessment?.supported === true) {
+    const leftPhrase = String(modelAssessment.new_phrase || '').trim();
+    const rightPhrase = String(modelAssessment.candidate_phrase || '').trim();
+    const meaningful = phrase => phrase.replace(/[^a-z0-9]/gi,'').length >= 3 && !rules.description_stop_words.includes(phrase.toLowerCase());
+    if (meaningful(leftPhrase) && meaningful(rightPhrase) && String(left.normalized_description).toLowerCase().includes(leftPhrase.toLowerCase())
+      && String(candidate.description).toLowerCase().includes(rightPhrase.toLowerCase())) {
+      score += rules.weights.description;
+      evidence.push(`Model-checked wording: “${leftPhrase}” / “${rightPhrase}”`);
+    } else unknowns.push('Model wording was not grounded in both supplied descriptions');
+  } else unknowns.push('No supporting descriptive characteristic');
+  const place = x => String(x || '').trim().toLowerCase().replace(/\s+/g,' ');
+  if (place(left.location) && place(candidate.location)) {
+    if (place(left.location) === place(candidate.location)) { score += rules.weights.location; evidence.push(`Same location: ${left.location}`); }
+    else unknowns.push('Locations differ; proximity is unverified');
+  } else unknowns.push('Location missing');
+  if (left.occurred_on && candidate.occurred_on) {
+    if (left.occurred_on === candidate.occurred_on) { score += rules.weights.date; evidence.push(`Same date: ${left.occurred_on}`); }
+    else if ((candidate.report_type === 'found' && candidate.occurred_on < left.occurred_on)
+      || (left.report_type === 'found' && left.occurred_on < candidate.occurred_on)) contradictions.push('Found date precedes lost date');
+    else unknowns.push('Dates differ; timing needs review');
+  } else unknowns.push('Date missing');
+  const hasDescription = evidence.some(x => x.startsWith('Shared description:') || x.startsWith('Model-checked wording:'));
+  return { report_id:candidate.report_id, score:Number(score.toFixed(3)), plausible:left.category===candidate.category && hasDescription && contradictions.length===0,
+    evidence, contradictions, unknowns, model_assessment:modelAssessment, rule_version:rules.version };
+}
+
+export async function analyzeCandidates(record, threshold, assessAmbiguous = null) {
+  if (record.retrieval?.query_status !== 'succeeded' || !Array.isArray(record.retrieval.candidates)) throw new Error('T3 retrieval unavailable');
+  if (!record.standardized || record.retrieval.candidates.length > 10) throw new Error('T4 inputs unavailable');
+  const candidates = record.retrieval.candidates;
+  if (candidates.some(x => !['lost','found'].includes(x.report_type) || x.report_type===record.standardized.report_type)) throw new Error('T3 candidate type invalid');
+  const initial = [];
+  for (const candidate of candidates) initial.push(await scoreCandidate(record,candidate));
+  const ambiguous = candidates.filter((candidate,i) => initial[i].evidence.every(x => !x.startsWith('Shared description:'))
+    && initial[i].contradictions.length===0 && candidate.description && record.standardized.normalized_description);
+  let assessments = {};
+  if (ambiguous.length) {
+    if (!assessAmbiguous) throw new Error('Ambiguous descriptions need model review');
+    assessments = await assessAmbiguous(record.standardized.normalized_description, ambiguous);
+  }
+  const scores = [];
+  for (const candidate of candidates) scores.push(await scoreCandidate(record,candidate,assessments[candidate.report_id] || null));
+  scores.sort((a,b) => Number(b.plausible)-Number(a.plausible) || b.score-a.score || b.evidence.length-a.evidence.length || a.report_id.localeCompare(b.report_id));
+  const top = scores.find(x => x.plausible && x.score>=threshold) || null;
+  return { scores, top_candidate_id:top?.report_id || null, rule_version:scores[0]?.rule_version || null,
+    status:top ? 'awaiting_review' : 'no_match_found', model_used:ambiguous.length>0 };
+}
