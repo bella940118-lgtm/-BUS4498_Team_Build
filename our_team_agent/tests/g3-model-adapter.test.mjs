@@ -31,3 +31,16 @@ test('ambiguity adapter retries temporary failure once within the call budget', 
   assert.equal(reservations,2);
   await assert.rejects(assessAmbiguousDescriptions({apiKey:'synthetic-test-key',description:'red clasp',candidates:[candidate],usage:{model:'none',input_tokens:0,output_tokens:0},reserve:async () => false,fetchImpl:async () => response}),/daily model-call limit/);
 });
+
+test('auto-approval keyword judgment asks GPT-4.1 mini about item identity, not shared color',async()=>{
+  let payload;
+  const candidate={report_id:'C1',description:'Item type: rucksack; Description: all black rucksack',contact_value:'private@example.edu'};
+  await assessAmbiguousDescriptions({apiKey:'synthetic-test-key',purpose:'item_keyword',
+    description:'Item type: backpack; Description: black backpack',candidates:[candidate],
+    usage:{model:'none',input_tokens:0,output_tokens:0},reserve:async()=>true,
+    fetchImpl:async (_url,options)=>{payload=JSON.parse(options.body);return response;}});
+  assert.equal(payload.model,'gpt-4.1-mini');
+  assert.match(payload.input[0].content,/same kind of object/);
+  assert.match(payload.input[0].content,/shared color alone never supports/);
+  assert.doesNotMatch(JSON.stringify(payload),/private@example.edu/);
+});

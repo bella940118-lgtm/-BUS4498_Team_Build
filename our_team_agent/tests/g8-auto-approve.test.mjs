@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {autoApprovalAssessment,applyAutoApproval} from '../supabase/functions/itemtrace-agent/auto-approve.mjs';
+import {autoApprovalAssessment,applyAutoApproval,needsAutoApprovalKeywordJudgment} from '../supabase/functions/itemtrace-agent/auto-approve.mjs';
 import {approvedMatchEmail,approvedFinderEmail} from '../supabase/functions/itemtrace-agent/email.mjs';
 import {scoreCandidate} from '../supabase/functions/itemtrace-agent/t4.mjs';
 
@@ -10,6 +10,54 @@ const lost={standardized:{report_type:'lost',category:'bags',original:{item_type
 const found={report_type:'found',category:'bags',item_type:'blue canvas backpack',
   description:'Blue canvas backpack with red zipper',colours:['blue'],location:' student  union ',occurred_on:'2026-12-04',tags:[]};
 const score={score:0.95,plausible:true,model_assessment:null};
+
+test('black backpack one day apart passes the combined item and description keyword rule',async()=>{
+  const backpackLost={standardized:{report_type:'lost',category:'bags',original:{item_type:'backpack'},
+    normalized_description:'black backpack',colours:['black'],location:'Kennedy Library',occurred_on:'2026-12-02',tags:[]}};
+  const backpackFound={report_type:'found',category:'bags',item_type:'backpack',
+    description:'it is all black',colours:['black'],location:'Kennedy Library',occurred_on:'2026-12-03',tags:[]};
+  assert.equal(needsAutoApprovalKeywordJudgment(backpackLost,backpackFound),false);
+  const assessment=autoApprovalAssessment(backpackLost,backpackFound,{...score,score:1,contradictions:[]},0.85);
+  assert.equal(assessment.approved,true);
+  assert.deepEqual(assessment.conditions.matching_item_keywords,['backpack']);
+  assert.ok(assessment.conditions.shared_description_keywords.includes('black'));
+  const result=await applyAutoApproval({report:backpackLost,candidate:backpackFound,
+    score:{...score,score:1,contradictions:[]},threshold:0.85,recordReasons:async()=>{},
+    approve:async()=>({case_id:'backpack-case'}),notify:async()=>({status:'sent'})});
+  assert.equal(result.status,'notified');
+});
+
+test('red tote pair still auto-approves',()=>{
+  const redLost={standardized:{report_type:'lost',category:'bags',original:{item_type:'red canvas tote bag'},
+    normalized_description:'red canvas tote bag with zipper',colours:['red'],location:'Kennedy Library',occurred_on:'2026-12-02',tags:[]}};
+  const redFound={report_type:'found',category:'bags',item_type:'red tote bag',
+    description:'red tote with zipper',colours:['red'],location:'Kennedy Library',occurred_on:'2026-12-03',tags:[]};
+  const result=autoApprovalAssessment(redLost,redFound,{...score,score:0.997,contradictions:[]},0.85);
+  assert.equal(result.approved,true);
+  assert.ok(result.conditions.matching_item_keywords.includes('tote'));
+});
+
+test('one-sided item keyword needs grounded model support; color alone stays with a reviewer',()=>{
+  const lostReport={standardized:{report_type:'lost',category:'bags',original:{item_type:'backpack'},
+    normalized_description:'black backpack',colours:['black'],location:'Kennedy Library',occurred_on:'2026-12-02',tags:[]}};
+  const foundReport={report_type:'found',category:'bags',item_type:'rucksack',
+    description:'all black rucksack',colours:['black'],location:'Kennedy Library',occurred_on:'2026-12-03',tags:[]};
+  const highScore={...score,score:1,contradictions:[]};
+  assert.equal(needsAutoApprovalKeywordJudgment(lostReport,foundReport),true);
+  assert.equal(autoApprovalAssessment(lostReport,foundReport,highScore,0.85).approved,false);
+  const supported={supported:true,new_phrase:'backpack',candidate_phrase:'rucksack'};
+  assert.equal(autoApprovalAssessment(lostReport,foundReport,highScore,0.85,false,supported).approved,true);
+  assert.equal(autoApprovalAssessment(lostReport,foundReport,highScore,0.85,false,
+    {...supported,candidate_phrase:'wallet'}).approved,false);
+  assert.equal(autoApprovalAssessment(lostReport,foundReport,highScore,0.85,false,
+    {supported:true,new_phrase:'black',candidate_phrase:'black'}).approved,false);
+  assert.equal(autoApprovalAssessment(lostReport,foundReport,highScore,0.85,false,{supported:false}).approved,false);
+  const colorOnly={...foundReport,item_type:'wallet',description:'all black wallet'};
+  assert.equal(autoApprovalAssessment(lostReport,colorOnly,highScore,0.85,false,{supported:false}).approved,false);
+  assert.ok(autoApprovalAssessment(lostReport,colorOnly,highScore,0.85,false,{supported:false}).reasons
+    .includes('Item keywords or description do not clearly match'));
+  assert.equal(autoApprovalAssessment(lostReport,foundReport,{...highScore,contradictions:['Different colors']},0.85,false,supported).approved,false);
+});
 
 test('one-day Other tote pair keeps date credit and is agent-approved with notification',async()=>{
   const toteLost={standardized:{report_type:'lost',category:'other',original:{item_type:'blue canvas tote bag'},

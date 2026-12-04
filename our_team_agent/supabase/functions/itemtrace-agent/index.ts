@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { analyzeCandidates } from './t4.mjs';
-import { applyAutoApproval } from './auto-approve.mjs';
+import { applyAutoApproval, needsAutoApprovalKeywordJudgment } from './auto-approve.mjs';
 import { assessAmbiguousDescriptions } from './ambiguity.mjs';
 import { analyzePhoto, parseUserTags } from './photo-tags.mjs';
 import { publicBoardItem } from './public-board.mjs';
@@ -198,6 +198,24 @@ async function analyzeReport(db: ReturnType<typeof createClient>, reportId: stri
         reserve:async () => { const {data,error} = await db.rpc('itemtrace_reserve_ai_call',{p_report_id:reportId,p_model:'gpt-4.1-mini',p_task:'ambiguity'});
           if (error) throw new Error('Could not check T4 model-call limit'); return data===true; },
       }));
+    const topScore=result.scores.find(row=>row.report_id===result.top_candidate_id);
+    const topCandidate=record.retrieval?.candidates?.find(row=>row.report_id===result.top_candidate_id);
+    let keywordAssessment=null;
+    if (topScore && topCandidate && topScore.score>=Number(settings.auto_approve_threshold.decimal_value)
+      && needsAutoApprovalKeywordJudgment(record.standardized,topCandidate) && !topScore.model_assessment) {
+      try {
+        const judgments=await assessAmbiguousDescriptions({
+          apiKey:Deno.env.get('OPENAI_API_KEY'),
+          description:`Item type: ${record.standardized.original?.item_type||''}; Description: ${record.standardized.normalized_description||''}`,
+          candidates:[{report_id:topCandidate.report_id,
+            description:`Item type: ${topCandidate.item_type||''}; Description: ${topCandidate.description||''}`}],usage,purpose:'item_keyword',
+          reserve:async()=>{const {data,error}=await db.rpc('itemtrace_reserve_ai_call',{
+            p_report_id:reportId,p_model:'gpt-4.1-mini',p_task:'ambiguity'});
+            if (error) throw new Error('Could not check T4 model-call limit');return data===true;},
+        });
+        keywordAssessment=judgments[topCandidate.report_id]||null;
+      } catch { /* An unavailable judgment leaves the pair with a reviewer. */ }
+    }
     const { data, error:saveError } = await db.rpc('itemtrace_apply_analysis',{ p_report_id:reportId,p_scores:result.scores,
       p_top_candidate_id:result.top_candidate_id,p_rule_version:result.rule_version,p_error:null });
     if (saveError) throw new Error('Could not save T4 analysis');
@@ -207,7 +225,7 @@ async function analyzeReport(db: ReturnType<typeof createClient>, reportId: stri
       if (!score || !candidate) return {...data,analysis:{ranked:result.scores,top_candidate_id:result.top_candidate_id}};
       let outcome;
       try {outcome=await applyAutoApproval({report:record.standardized,candidate,score,
-        threshold:settings.auto_approve_threshold.decimal_value,modelUsed:result.model_used,
+        threshold:settings.auto_approve_threshold.decimal_value,modelUsed:result.model_used,keywordAssessment,
         recordReasons:async (reasons:string[])=>{
           const {error}=await db.rpc('itemtrace_record_auto_review_reasons',{p_report_id:reportId,p_reasons:reasons});
           if (error) throw new Error('Could not save auto-review reasons');
