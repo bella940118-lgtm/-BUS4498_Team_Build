@@ -7,10 +7,16 @@ export function safeItemName(value) {
     .trim().slice(0,120) || 'item';
 }
 
-export function approvedMatchEmail(item,desk) {
+export function approvedMatchEmail(item,desk,approvedBy='reviewer') {
   const name=safeItemName(item);
   return {subject:`ItemTrace: possible match for ${name}`,
-    text:`A reviewer approved a possible match for your ${name}. Please bring your student ID or government ID to the Lost and Found desk to claim the item. Staff will verify ownership in person.\n\nLocation: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nA match is not proof of ownership. The other reporter's contact details remain private.`};
+    text:`${approvedBy==='agent'?'The ItemTrace agent':'A reviewer'} approved a possible match for your ${name}. Please bring your student ID or government ID to the Lost and Found desk to claim the item. Staff will verify ownership in person.\n\nLocation: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nA match is not proof of ownership. The other reporter's contact details remain private.`};
+}
+
+export function approvedFinderEmail(item,desk,approvedBy='reviewer') {
+  const name=safeItemName(item);
+  return {subject:`ItemTrace: match approved for ${name}`,
+    text:`${approvedBy==='agent'?'The ItemTrace agent':'A reviewer'} approved a possible match for the ${name} you found. The person who reported it lost has been asked to visit the Lost and Found desk with an ID. Staff will verify ownership in person.\n\nLocation: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nThe other reporter's contact details remain private.`};
 }
 
 export function foundCandidateEmail(item) {
@@ -33,6 +39,7 @@ export async function sendRecordedEmail({db,apiKey,eventKey,kind,reportId=null,t
   const {data:existing,error:readError}=await db.from('itemtrace_email_deliveries').select('*').eq('event_key',eventKey).single();
   if (readError || !existing) throw new Error('Could not read pending email');
   if (existing.recipient_email!==row.recipient_email || existing.subject!==subject || existing.body_text!==text || existing.kind!==kind) throw new Error('Email event payload changed');
+  if (existing.delivery_status==='canceled') throw new Error('Approval was reversed; notice canceled');
   if (existing.delivery_status==='sent') return {status:'sent',provider_id:existing.provider_message_id,already_sent:true};
   const attemptedAt=new Date().toISOString();
   let providerId=null,errorText=null;

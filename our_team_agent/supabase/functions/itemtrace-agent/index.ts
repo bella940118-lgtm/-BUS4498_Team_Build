@@ -1,10 +1,11 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { analyzeCandidates } from './t4.mjs';
+import { autoApprovalAssessment } from './auto-approve.mjs';
 import { assessAmbiguousDescriptions } from './ambiguity.mjs';
 import { analyzePhoto, parseUserTags } from './photo-tags.mjs';
 import { publicBoardItem } from './public-board.mjs';
 import { loadDeskInfo } from './desk-info.mjs';
-import { approvedMatchEmail, foundCandidateEmail, thankYouEmail, safeItemName, sendRecordedEmail } from './email.mjs';
+import { approvedMatchEmail, approvedFinderEmail, foundCandidateEmail, thankYouEmail, safeItemName, sendRecordedEmail } from './email.mjs';
 
 // Deploy with the bundled T4 skill and scoring modules; the Dashboard editor omits static files.
 function validateReport(input: Record<string, unknown> | undefined) {
@@ -69,8 +70,8 @@ async function signedInUser(request: Request, body: Record<string,unknown>, proj
 }
 
 async function loadSettings(db: ReturnType<typeof createClient>) {
-  const { data, error } = await db.from('itemtrace_settings').select('key,enabled,number_value,decimal_value,reason,changed_at').in('key',['paused','matching_enabled','candidate_limit','review_threshold']);
-  if (error || !data || data.length !== 4) throw new Error('ItemTrace G3 settings unavailable');
+  const { data, error } = await db.from('itemtrace_settings').select('key,enabled,number_value,decimal_value,reason,changed_at').in('key',['paused','matching_enabled','candidate_limit','review_threshold','auto_approve_threshold']);
+  if (error || !data || data.length !== 5) throw new Error('ItemTrace settings unavailable');
   return Object.fromEntries(data.map(row => [row.key, row])) as Record<string, { enabled:boolean|null; number_value:number|null; decimal_value:number|null; reason:string; changed_at:string }>;
 }
 
@@ -87,19 +88,29 @@ async function notifyNewFound(db: ReturnType<typeof createClient>,reportId:strin
 }
 
 async function notifyApprovedMatch(db: ReturnType<typeof createClient>,caseId:string) {
-  const {data:review,error}=await db.from('itemtrace_review_cases').select('id,report_id,candidate_id,recipient_report_id,status').eq('id',caseId).single();
+  const {data:review,error}=await db.from('itemtrace_review_cases').select('id,report_id,candidate_id,recipient_report_id,status,approval_source,approval_round').eq('id',caseId).single();
   if (error || !review || review.status!=='approved' || !review.recipient_report_id) throw new Error('Approved match unavailable');
-  const {data:recipient,error:recipientError}=await db.from('itemtrace_reports').select('id,item_type,contact_value').eq('id',review.recipient_report_id).single();
-  if (recipientError || !recipient) throw new Error('Approved recipient unavailable');
+  const {data:recipients,error:recipientError}=await db.from('itemtrace_reports').select('id,item_type,contact_value,report_type').in('id',[review.report_id,review.candidate_id]);
+  const lost=recipients?.find(row=>row.report_type==='lost');
+  const found=recipients?.find(row=>row.report_type==='found');
+  if (recipientError || !lost || !found || lost.id!==review.recipient_report_id) throw new Error('Approved recipients unavailable');
   const desk=await loadDeskInfo(db);
-  const mail=approvedMatchEmail(recipient.item_type,desk);
-  const delivery=await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`match-approved:${caseId}`,
-    kind:'match_approved',reportId:review.report_id,to:recipient.contact_value,...mail});
-  if (delivery.status==='sent') {
+  const key=`match-approved:${caseId}:round${review.approval_round}`;
+  const outcomes=[];
+  for (const [role,recipient,mail] of [
+    ['lost',lost,approvedMatchEmail(lost.item_type,desk,review.approval_source)],
+    ['found',found,approvedFinderEmail(found.item_type,desk,review.approval_source)],
+  ] as const) {
+    try { outcomes.push(await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`${key}:${role}`,
+      kind:'match_approved',reportId:review.report_id,to:recipient.contact_value,...mail})); }
+    catch (failure) { outcomes.push({status:'pending',error:failure instanceof Error?failure.message:'Email could not be sent'}); }
+  }
+  if (outcomes.every(delivery=>delivery.status==='sent')) {
     const {error:statusError}=await db.from('itemtrace_reports').update({status:'notified'}).eq('id',review.report_id).eq('status','awaiting_notification');
     if (statusError) throw new Error('Email accepted, but notified status was not saved');
   }
-  return delivery;
+  return {status:outcomes.every(delivery=>delivery.status==='sent')?'sent':'pending',
+    error:outcomes.filter(delivery=>delivery.status!=='sent').map(delivery=>delivery.error).filter(Boolean).join('; ')||undefined};
 }
 
 async function notifyPublicClaim(db: ReturnType<typeof createClient>,claimId:string) {
@@ -152,6 +163,28 @@ async function analyzeReport(db: ReturnType<typeof createClient>, reportId: stri
     const { data, error:saveError } = await db.rpc('itemtrace_apply_analysis',{ p_report_id:reportId,p_scores:result.scores,
       p_top_candidate_id:result.top_candidate_id,p_rule_version:result.rule_version,p_error:null });
     if (saveError) throw new Error('Could not save T4 analysis');
+    if (data.status==='awaiting_review' && result.top_candidate_id) {
+      const score=result.scores.find(row=>row.report_id===result.top_candidate_id);
+      const candidate=record.retrieval?.candidates?.find(row=>row.report_id===result.top_candidate_id);
+      if (!score || !candidate) return {...data,analysis:{ranked:result.scores,top_candidate_id:result.top_candidate_id}};
+      const assessment=autoApprovalAssessment(record.standardized,candidate,score,
+        settings.auto_approve_threshold.decimal_value,result.model_used);
+      const {error:reasonError}=await db.rpc('itemtrace_record_auto_review_reasons',{
+        p_report_id:reportId,p_reasons:assessment.reasons});
+      if (reasonError) return {...data,analysis:{ranked:result.scores,top_candidate_id:result.top_candidate_id}};
+      if (assessment.approved) {
+        const {data:approval,error:approvalError}=await db.rpc('itemtrace_auto_approve',{
+          p_report_id:reportId,p_candidate_id:result.top_candidate_id,p_conditions:assessment.conditions});
+        if (!approvalError && approval?.case_id) {
+          let delivery={status:'pending'};
+          try {delivery=await notifyApprovedMatch(db,approval.case_id);} catch { /* Pending email stays visible for retry. */ }
+          return {...data,status:delivery.status==='sent'?'notified':'awaiting_notification',
+            analysis:{ranked:result.scores,top_candidate_id:result.top_candidate_id},auto_approved:true,email_status:delivery.status};
+        }
+        await db.rpc('itemtrace_record_auto_review_reasons',{
+          p_report_id:reportId,p_reasons:['Automatic approval could not be recorded; reviewer decision required']});
+      }
+    }
     return { ...data, analysis:{ ranked:result.scores, top_candidate_id:result.top_candidate_id } };
   } catch (failure) {
     const reason = failure instanceof Error ? failure.message : 'T4 analysis failed';
@@ -209,7 +242,7 @@ async function processReport(db: ReturnType<typeof createClient>, reportId: stri
       throw new Error('Candidate query failed; case held for reviewer');
     }
     retrieval = { query_status:'succeeded', result_count:candidates.length,
-      candidates:candidates.map(c => ({ report_id:c.id, report_type:c.report_type,
+      candidates:candidates.map(c => ({ report_id:c.id, report_type:c.report_type,item_type:c.item_type,
         category:c.standardized?.category, description:c.standardized?.normalized_description || c.description,
         location:c.location, occurred_on:c.occurred_on, occurred_at:c.occurred_at,
         colours:c.standardized?.colours || [], tags:c.standardized?.tags || [], retrieval_basis:'Opposite type, same standard category, oldest first',
@@ -260,8 +293,8 @@ Deno.serve(async (request) => {
     const key = secretKey();
     if (!url || !key) return answer(200, { ok: true, ready: false, message: 'ItemTrace backend is not configured', statuses: ['valid', 'needs_review'] });
     const db = createClient(url, key, { auth: { persistSession: false } });
-    const { data, error } = await db.from('itemtrace_settings').select('key').in('key', ['paused','matching_enabled','candidate_limit','review_threshold']);
-    const ready = !error && data?.length === 4 && Boolean(Deno.env.get('OPENAI_API_KEY'));
+    const { data, error } = await db.from('itemtrace_settings').select('key').in('key', ['paused','matching_enabled','candidate_limit','review_threshold','auto_approve_threshold']);
+    const ready = !error && data?.length === 5 && Boolean(Deno.env.get('OPENAI_API_KEY'));
     return answer(200, { ok: true, ready, model_ready:Boolean(Deno.env.get('OPENAI_API_KEY')),
       message: ready ? 'ItemTrace G3 is ready' : 'ItemTrace G3 migration or model secret is unavailable',
       statuses: ['needs_review','waiting_paused','waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification','notified','claimed','claim_pending_pickup'] });
@@ -380,7 +413,7 @@ Deno.serve(async (request) => {
       if (error) throw new Error('Report queue unavailable');
       const ids = (reports || []).map(r => r.id);
       const {data:history,error:historyError} = ids.length ? await db.from('itemtrace_report_status_history')
-        .select('id,report_id,from_status,to_status,changed_at').in('report_id',ids).order('id',{ascending:true}) : {data:[],error:null};
+        .select('id,report_id,from_status,to_status,changed_at,actor_type,details').in('report_id',ids).order('id',{ascending:true}) : {data:[],error:null};
       if (historyError) throw new Error('Report status history unavailable');
       const {data:claims,error:claimError}=ids.length?await db.from('itemtrace_claims')
         .select('report_id,recipient_report_id,claimed_by,claimed_at').in('report_id',ids):{data:[],error:null};
@@ -399,7 +432,7 @@ Deno.serve(async (request) => {
       const { error:overdueError } = await db.rpc('itemtrace_mark_overdue_reviews');
       if (overdueError) throw new Error('Could not reconcile overdue reviews');
       const { data:cases, error } = await db.from('itemtrace_review_cases')
-        .select('id,report_id,candidate_id,status,created_at,review_due_at').eq('status','pending').order('created_at',{ascending:true}).limit(50);
+        .select('id,report_id,candidate_id,status,created_at,review_due_at,auto_review_reasons,reversed_at').eq('status','pending').order('created_at',{ascending:true}).limit(50);
       if (error) throw new Error('Review queue unavailable');
       const { data:scores, error:scoreError } = cases?.length ? await db.from('itemtrace_match_scores')
         .select('report_id,candidate_id,score,plausible,evidence,contradictions,unknowns,model_assessment,rule_version,checked_settings')
@@ -412,6 +445,28 @@ Deno.serve(async (request) => {
       const byId = Object.fromEntries((reports || []).map(r => [r.id,r]));
       return answer(200,{ok:true,status:'ready',cases:(cases || []).map(c => ({...c,report:byId[c.report_id],candidate:byId[c.candidate_id],
         ranked:(scores || []).filter(s => s.report_id===c.report_id).sort((a,b) => b.score-a.score).map(s => ({...s,candidate:byId[s.candidate_id]}))})),dry_run:false,ms:Math.round(performance.now()-started),usage});
+    }
+    if (action === 'get_auto_approved_cases') {
+      const {data:cases,error}=await db.from('itemtrace_review_cases')
+        .select('id,report_id,candidate_id,auto_score,auto_conditions,auto_approved_at,approval_round')
+        .eq('status','approved').eq('approval_source','agent').order('auto_approved_at',{ascending:false}).limit(50);
+      if (error) throw new Error('Auto-approved cases unavailable');
+      const ids=[...new Set((cases||[]).flatMap(c=>[c.report_id,c.candidate_id]))];
+      const {data:reports,error:reportError}=ids.length?await db.from('itemtrace_reports')
+        .select('id,item_type,report_type,status,location,occurred_on').in('id',ids):{data:[],error:null};
+      if (reportError) throw new Error('Auto-approved reports unavailable');
+      const byId=Object.fromEntries((reports||[]).map(r=>[r.id,r]));
+      return answer(200,{ok:true,cases:(cases||[]).filter(c=>['awaiting_notification','notified'].includes(byId[c.report_id]?.status))
+        .map(c=>({...c,report:byId[c.report_id],candidate:byId[c.candidate_id]}))});
+    }
+    if (action === 'reverse_auto_approval') {
+      if (typeof body.case_id!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.case_id)
+        || typeof body.reason!=='string' || !body.reason.trim() || body.reason.length>1000)
+        return answer(400,{ok:false,reasons:['Case and reversal reason required']});
+      const {data,error}=await db.rpc('itemtrace_reverse_auto_approval',{
+        p_reviewer:user.id,p_case_id:body.case_id,p_reason:body.reason.trim()});
+      if (error) return answer(409,{ok:false,reasons:[error.message]});
+      return answer(200,{ok:true,...data});
     }
     if (action === 'record_match_decision') {
       if (typeof body.case_id!=='string' || !['approved','rejected','needs_clarification'].includes(body.decision)
@@ -489,12 +544,18 @@ Deno.serve(async (request) => {
         return answer(400,{ok:false,reasons:['Valid email ID required']});
       const {data:message,error}=await db.from('itemtrace_email_deliveries').select('*').eq('id',body.email_id).single();
       if (error || !message || message.delivery_status!=='pending') return answer(404,{ok:false,reasons:['Pending email not found']});
+      if (message.kind==='match_approved') {
+        const caseId=/^match-approved:([0-9a-f-]{36})/.exec(message.event_key)?.[1];
+        if (!caseId) return answer(409,{ok:false,reasons:['Match case unavailable']});
+        const {data:caseRow}=await db.from('itemtrace_review_cases').select('status,approval_round').eq('id',caseId).single();
+        if (caseRow?.status!=='approved' || (message.event_key.includes(':round') &&
+          !message.event_key.includes(`:round${caseRow.approval_round}:`)))
+          return answer(409,{ok:false,reasons:['Approval was reversed or superseded']});
+        const result=await notifyApprovedMatch(db,caseId);
+        return answer(200,{ok:true,email_status:result.status,email_error:result.error||null});
+      }
       const delivery=await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:message.event_key,kind:message.kind,
         reportId:message.report_id,to:message.recipient_email,subject:message.subject,text:message.body_text});
-      if (delivery.status==='sent' && message.kind==='match_approved') {
-        const {error:statusError}=await db.from('itemtrace_reports').update({status:'notified'}).eq('id',message.report_id).eq('status','awaiting_notification');
-        if (statusError) throw new Error('Email accepted, but notified status was not saved');
-      }
       if (delivery.status==='sent' && message.kind==='claim_confirmation') {
         const claimId=message.event_key.slice('claim-confirmation:'.length);
         const {error:claimError}=await db.from('itemtrace_public_claim_requests')
@@ -504,12 +565,12 @@ Deno.serve(async (request) => {
       return answer(200,{ok:true,email_status:delivery.status,email_error:delivery.error||null});
     }
     if (action === 'change_setting') {
-      if (!['paused','matching_enabled','candidate_limit','review_threshold'].includes(body.key) || typeof body.reason !== 'string' || !body.reason.trim()) return answer(400,{ ok:false, status:'error', reasons:['Setting and reason required'], dry_run:false, ms:Math.round(performance.now()-started), usage });
-      const bool = ['candidate_limit','review_threshold'].includes(body.key) ? null : body.enabled;
+      if (!['paused','matching_enabled','candidate_limit','review_threshold','auto_approve_threshold'].includes(body.key) || typeof body.reason !== 'string' || !body.reason.trim()) return answer(400,{ ok:false, status:'error', reasons:['Setting and reason required'], dry_run:false, ms:Math.round(performance.now()-started), usage });
+      const bool = ['candidate_limit','review_threshold','auto_approve_threshold'].includes(body.key) ? null : body.enabled;
       const number = body.key === 'candidate_limit' ? body.number_value : null;
-      const decimal = body.key === 'review_threshold' ? body.decimal_value : null;
+      const decimal = ['review_threshold','auto_approve_threshold'].includes(body.key) ? body.decimal_value : null;
       if (body.key === 'candidate_limit' ? !Number.isInteger(number) || number < 1 || number > 10
-        : body.key === 'review_threshold' ? typeof decimal!=='number' || decimal<0.3 || decimal>1
+        : ['review_threshold','auto_approve_threshold'].includes(body.key) ? typeof decimal!=='number' || decimal<(body.key==='auto_approve_threshold'?0.7:0.3) || decimal>1
         : typeof bool !== 'boolean') return answer(400,{ ok:false, status:'error', reasons:['Invalid setting value'], dry_run:false, ms:Math.round(performance.now()-started), usage });
       const { error } = await db.rpc('itemtrace_change_setting',{p_reviewer:user.id,p_key:body.key,p_enabled:bool,p_number_value:number,p_reason:body.reason.trim(),p_decimal_value:decimal});
       if (error) return answer(503,{ ok:false, status:'error', reasons:['Could not save setting'], dry_run:false, ms:Math.round(performance.now()-started), usage });

@@ -5,6 +5,8 @@ const loginStatus = document.querySelector('#login-status');
 const saveStatus = document.querySelector('#save-status');
 const reviewQueue = document.querySelector('#review-queue');
 const reviewQueueStatus = document.querySelector('#review-queue-status');
+const autoQueue = document.querySelector('#auto-queue');
+const autoQueueStatus = document.querySelector('#auto-queue-status');
 const reportQueue = document.querySelector('#report-queue');
 const reportQueueStatus = document.querySelector('#report-queue-status');
 const loadMoreReports = document.querySelector('#load-more-reports');
@@ -43,7 +45,9 @@ async function refresh() {
   document.querySelector('#matching-enabled').checked = current.matching_enabled.enabled;
   document.querySelector('#candidate-limit').value = current.candidate_limit.number_value;
   document.querySelector('#review-threshold').value = Number(current.review_threshold.decimal_value).toFixed(3);
+  document.querySelector('#auto-approve-threshold').value = Number(current.auto_approve_threshold.decimal_value).toFixed(3);
   document.querySelector('#current-state').textContent = current.paused.enabled ? 'Paused: reports are saved; downstream processing waits.' : current.matching_enabled.enabled ? 'Running: standardization and candidate search are enabled.' : 'Standardization runs; candidate search is off.';
+  await refreshAutoQueue();
   await refreshReviewQueue();
   await refreshClaimableCases();
   await refreshEmailQueue();
@@ -99,7 +103,10 @@ function renderReport(item) {
   for (const step of item.status_history || []) {
     const row = document.createElement('li');
     const from = step.from_status ? `${displayStatus(step.from_status)} → ` : '';
-    row.textContent = `${from}${displayStatus(step.to_status)} · ${new Date(step.changed_at).toLocaleString()}`;
+    const actor=step.actor_type==='agent'?' · approved by agent':step.actor_type==='reviewer'?' · reviewer decision':'';
+    const detail=step.details?.decision==='auto_approval_reversed'?` · Reversed: ${step.details.reason}`:
+      step.details?.decision==='auto_approved'?` · Score ${Number(step.details.score).toFixed(2)}; category, color, item wording, location, date and labels matched`:'';
+    row.textContent = `${from}${displayStatus(step.to_status)} · ${new Date(step.changed_at).toLocaleString()}${actor}${detail}`;
     history.append(row);
   }
   if (!history.children.length) { const row=document.createElement('li'); row.textContent='No earlier transition recorded'; history.append(row); }
@@ -176,6 +183,9 @@ async function refreshReviewQueue() {
     const reportTags=document.createElement('p'); reportTags.textContent=`Report ${tagSummary(item.report?.tags)}`;
     const candidateTags=document.createElement('p'); candidateTags.textContent=`Candidate ${tagSummary(item.candidate?.tags)}`;
     card.append(title,detail,candidate,reportTags,candidateTags,due);
+    card.append(evidenceList('Why the agent did not auto-approve',item.auto_review_reasons?.length?
+      item.auto_review_reasons:item.reversed_at?['Reviewer reversed the agent approval']:
+      ['This case predates the auto-approval rule; a reviewer must decide.']));
     void appendPrivatePhoto(card,item.report?.photo_url);
     void appendPrivatePhoto(card,item.candidate?.photo_url);
     const ranked = document.createElement('div');
@@ -238,6 +248,37 @@ async function refreshReviewQueue() {
     }
     card.append(reasonLabel,recipientLabel,actions,message);
     reviewQueue.append(card);
+  }
+}
+
+async function refreshAutoQueue() {
+  if (!client || !current) return;
+  autoQueue.textContent='Loading agent decisions…';
+  const response=await callAgent('get_auto_approved_cases');
+  autoQueue.replaceChildren();
+  if (!response.cases.length) {autoQueue.textContent='No active agent-approved matches.';return;}
+  for (const item of response.cases) {
+    const card=document.createElement('article');card.className='queue-card space-y-3';
+    const heading=document.createElement('h3');heading.textContent=`${item.report?.item_type || 'Item'} · ${displayReportId(item.report_id)}`;
+    const detail=document.createElement('p');
+    detail.textContent=`Score ${Number(item.auto_score).toFixed(2)} · ${item.report?.location || 'Location unknown'} · ${item.report?.occurred_on || 'Date unknown'} · ${displayStatus(item.report?.status)}`;
+    const conditions=evidenceList('Conditions passed',[
+      'Same category, color and item wording',`Same location: ${item.report?.location || 'unknown'}`,
+      `Dates ${item.auto_conditions?.days_apart ?? '?'} day(s) apart`,'Matching labels; no AI ambiguity']);
+    const reasonLabel=document.createElement('label');reasonLabel.className='field-label';reasonLabel.textContent='Reason to reverse';
+    const reason=document.createElement('textarea');reason.className='field-control';reason.rows=2;reason.maxLength=1000;
+    reason.placeholder='Explain why this match needs human review';reasonLabel.append(reason);
+    const button=document.createElement('button');button.type='button';button.className='secondary-button';button.textContent='Reverse';
+    const message=document.createElement('p');message.setAttribute('role','status');
+    button.addEventListener('click',async()=>{
+      if (!reason.value.trim()) {message.textContent='Enter a reversal reason first.';return;}
+      button.disabled=true;
+      try {await callAgent('reverse_auto_approval',{case_id:item.id,reason:reason.value.trim()});
+        autoQueueStatus.textContent='Agent approval reversed; pair moved to Needs your review.';
+        await refreshAutoQueue();await refreshReviewQueue();await refreshClaimableCases();await refreshReportQueue();await refreshEmailQueue();
+      } catch(error) {message.textContent=`Could not reverse: ${error.message}`;button.disabled=false;}
+    });
+    card.append(heading,detail,conditions,reasonLabel,button,message);autoQueue.append(card);
   }
 }
 
@@ -310,6 +351,7 @@ document.querySelector('#save-setting').addEventListener('click', async () => {
   const matching = document.querySelector('#matching-enabled').checked;
   const limit = Number(document.querySelector('#candidate-limit').value);
   const threshold = Number(document.querySelector('#review-threshold').value);
+  const autoThreshold = Number(document.querySelector('#auto-approve-threshold').value);
   const reason = document.querySelector('#reason').value.trim();
   if (!reason) { saveStatus.textContent = 'Enter a reason first.'; return; }
   let change;
@@ -317,6 +359,7 @@ document.querySelector('#save-setting').addEventListener('click', async () => {
   else if (matching !== current.matching_enabled.enabled) change = { key:'matching_enabled', enabled:matching };
   else if (limit !== current.candidate_limit.number_value) change = { key:'candidate_limit', number_value:limit };
   else if (threshold !== Number(current.review_threshold.decimal_value)) change = { key:'review_threshold', decimal_value:threshold };
+  else if (autoThreshold !== Number(current.auto_approve_threshold.decimal_value)) change = { key:'auto_approve_threshold', decimal_value:autoThreshold };
   else { saveStatus.textContent = 'No setting changed.'; return; }
   try {
     const result = await callAgent('change_setting', { ...change, reason });
@@ -341,6 +384,7 @@ document.querySelector('#sign-out').addEventListener('click', async () => {
   document.querySelector('#sign-out').hidden = true;
   loginStatus.textContent = 'Signed out.';
   reviewQueue.textContent = 'Sign in to load the queue.';
+  autoQueue.textContent = 'Sign in to load agent decisions.';
   claimQueue.textContent = 'Sign in to load approved cases.';
   emailQueue.textContent = 'Sign in to load pending email.';
   reportQueue.textContent = 'Sign in to load reports.';
@@ -352,6 +396,10 @@ document.querySelector('#sign-out').addEventListener('click', async () => {
 document.querySelector('#refresh-review-queue').addEventListener('click', async () => {
   try { await refreshReviewQueue(); await refreshStats(); reviewQueueStatus.textContent = 'Queue refreshed.'; }
   catch (error) { reviewQueueStatus.textContent = `Could not load queue: ${error.message}`; }
+});
+document.querySelector('#refresh-auto-queue').addEventListener('click',async()=>{
+  try {await refreshAutoQueue();autoQueueStatus.textContent='Agent decisions refreshed.';}
+  catch(error){autoQueueStatus.textContent=`Could not load agent decisions: ${error.message}`;}
 });
 document.querySelector('#refresh-claim-queue').addEventListener('click',async()=>{
   try {await refreshClaimableCases();await refreshStats();claimQueueStatus.textContent='Approved cases refreshed.';}
