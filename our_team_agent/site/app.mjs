@@ -10,6 +10,7 @@ const myReports = document.querySelector('#my-reports');
 const refreshReports = document.querySelector('#refresh-my-reports');
 const signOutButton = document.querySelector('#student-sign-out');
 const signUpButton = document.querySelector('#student-sign-up');
+const ITEMTRACE_EMAIL_REDIRECT_URL = 'https://bella940118-lgtm.github.io/-BUS4498_Team_Build/';
 let client = null;
 let pendingRequestId;
 
@@ -111,7 +112,8 @@ signUpButton.addEventListener('click',async () => {
   const values = Object.fromEntries(new FormData(loginForm));
   if (!values.email || !values.password) { authStatus.textContent = 'Enter an email and password first.'; return; }
   authStatus.textContent = 'Creating account…';
-  const {data,error} = await client.auth.signUp({email:values.email,password:values.password});
+  const {data,error} = await client.auth.signUp({email:values.email,password:values.password,
+    options:{emailRedirectTo:ITEMTRACE_EMAIL_REDIRECT_URL}});
   if (error) { authStatus.textContent = error.message; return; }
   if (data.session) await showSession();
   else authStatus.textContent = 'Check your email to confirm your account, then sign in.';
