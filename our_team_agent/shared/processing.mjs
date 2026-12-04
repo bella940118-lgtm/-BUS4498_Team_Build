@@ -11,7 +11,7 @@ export const G2_RULES = Object.freeze({ categoryAliases: CATEGORY_ALIASES, colou
 export function standardizeReport(report) {
   const original = { ...report };
   const type = String(report.item_type || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  const category = CATEGORY_ALIASES.get(type) || type;
+  const category = report.category || CATEGORY_ALIASES.get(type) || type;
   const description = String(report.description || '').trim().replace(/\s+/g, ' ');
   const tokens = description.toLowerCase().match(/[a-z]+/g) || [];
   const colours = [...new Set(tokens.map(x => COLOURS.get(x)).filter(Boolean))];
@@ -25,7 +25,7 @@ export function standardizeReport(report) {
     occurred_at: report.occurred_at,
     colours,
     uncertainty: {
-      category_unmapped: !CATEGORY_ALIASES.has(type),
+      category_unmapped: !report.category && !CATEGORY_ALIASES.has(type),
       colour_not_stated: colours.length === 0,
     },
   };

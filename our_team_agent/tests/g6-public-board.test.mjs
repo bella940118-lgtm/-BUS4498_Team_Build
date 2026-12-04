@@ -47,10 +47,19 @@ test('home categories and claim action lead to the public board and sign-in', as
   const home=await readFile(new URL('../site/index.html',import.meta.url),'utf8');
   const board=await readFile(new URL('../site/browse.html',import.meta.url),'utf8');
   const script=await readFile(new URL('../site/browse.mjs',import.meta.url),'utf8');
-  for (const category of ['bags','electronics','keys','cards']) assert.match(home,new RegExp(`browse\\.html\\?category=${category}`));
+  for (const category of ['bags','electronics','keys','cards','other']) assert.match(home,new RegExp(`browse\\.html\\?category=${category}`));
   assert.match(home,/href="browse\.html">Browse all items/);
   for (const id of ['filter-query','filter-category','filter-location','filter-type','filter-status','sort-order','clear-filters']) assert.match(board,new RegExp(`id="${id}"`));
   assert.match(script,/canRequestPublicClaim\(item\)/);
   assert.match(script,/claim\.addEventListener\('click'/);
   assert.match(board,/<details class="board-filter-panel">/);
+  assert.match(board,/<option value="other">Other<\/option>/);
+});
+
+test('Other stays in the category filter without reports and filters real reports', () => {
+  assert.deepEqual(boardOptions([],'category'),['other']);
+  const rows=[{item_type:'tote/cloth bag',category:'other',location:'Union',report_type:'lost',status:'no_match_found'},
+    {item_type:'backpack',category:'bags',location:'Union',report_type:'found',status:'no_match_found'}];
+  assert.deepEqual(boardOptions(rows,'category'),['bags','other']);
+  assert.deepEqual(filterBoardItems(rows,{category:'other'}).map(row=>row.item_type),['tote/cloth bag']);
 });

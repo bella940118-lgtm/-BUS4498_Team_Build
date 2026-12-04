@@ -15,6 +15,15 @@ test('Edge T4 reads the bundled skill and ranks grounded evidence', async () => 
   assert.equal(result.model_used,false);
 });
 
+test('Edge T4 scores Other lost and found reports by the existing rules', async () => {
+  const lost={...standard,category:'other',normalized_description:'Blue cotton tote with sun patch',colours:['blue']};
+  const found={...candidate,category:'other',description:'Blue cotton tote with sun patch',colours:['blue']};
+  const result=await analyzeCandidates({standardized:lost,retrieval:{query_status:'succeeded',candidates:[found]}},0.3);
+  assert.equal(result.status,'awaiting_review');
+  assert.equal(result.top_candidate_id,found.report_id);
+  assert.equal(result.model_used,false);
+});
+
 test('Edge T4 accepts only model evidence quoted from both descriptions', async () => {
   const ambiguous = {...candidate,description:'dark satchel with a crimson fastener',colours:[]};
   const input = {standardized:{...standard,normalized_description:'black backpack with red clasp',colours:[]},retrieval:{query_status:'succeeded',candidates:[ambiguous]}};

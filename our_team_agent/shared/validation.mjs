@@ -6,6 +6,7 @@ const clean = (value) => typeof value === 'string' ? value.trim() : '';
 export function validateReport(input) {
   const report = {
     report_type: clean(input?.report_type).toLowerCase(),
+    category: clean(input?.category).toLowerCase(),
     item_type: clean(input?.item_type),
     description: clean(input?.description),
     location: clean(input?.location),
@@ -19,6 +20,7 @@ export function validateReport(input) {
     if (!report[field]) errors[field] = 'Required';
   }
   if (report.report_type && !REPORT_TYPES.includes(report.report_type)) errors.report_type = 'Choose lost or found';
+  if (report.category && !['bags','electronics','keys','cards','wallets','clothing','other'].includes(report.category)) errors.category = 'Choose a listed category';
   if (report.item_type.length > 120) errors.item_type = 'Use 120 characters or fewer';
   if (report.description.length > 2000) errors.description = 'Use 2000 characters or fewer';
   if (report.location.length > 240) errors.location = 'Use 240 characters or fewer';

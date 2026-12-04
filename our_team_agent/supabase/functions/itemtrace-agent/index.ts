@@ -11,6 +11,7 @@ function validateReport(input: Record<string, unknown> | undefined) {
   const clean = (value: unknown) => typeof value === 'string' ? value.trim() : '';
   const report = {
     report_type: clean(input?.report_type).toLowerCase(), item_type: clean(input?.item_type),
+    category: clean(input?.category).toLowerCase(),
     description: clean(input?.description), location: clean(input?.location),
     occurred_on: clean(input?.occurred_on), occurred_at: clean(input?.occurred_at),
     contact_method: clean(input?.contact_method).toLowerCase(),
@@ -21,6 +22,7 @@ function validateReport(input: Record<string, unknown> | undefined) {
   try { report.tags=parseUserTags(input?.user_tags); } catch (error) { errors.user_tags=error instanceof Error ? error.message : 'Invalid tags'; }
   for (const field of ['report_type','item_type','description','location','occurred_on','occurred_at','contact_method','contact_value'] as const) if (!report[field]) errors[field] = 'Required';
   if (report.report_type && !['lost','found'].includes(report.report_type)) errors.report_type = 'Choose lost or found';
+  if (report.category && !['bags','electronics','keys','cards','wallets','clothing','other'].includes(report.category)) errors.category = 'Choose a listed category';
   if (report.item_type.length > 120) errors.item_type = 'Use 120 characters or fewer';
   if (report.description.length > 2000) errors.description = 'Use 2000 characters or fewer';
   if (report.location.length > 240) errors.location = 'Use 240 characters or fewer';
@@ -53,10 +55,10 @@ function standardize(report: Record<string,string>) {
   const description = report.description.trim().replace(/\s+/g,' ');
   const words = description.toLowerCase().match(/[a-z]+/g) || [];
   const colours = [...new Set(words.map(x => colourNames[x]).filter(Boolean))];
-  return { original:report, report_type:report.report_type, category:aliases[type] || type,
+  return { original:report, report_type:report.report_type, category:report.category || aliases[type] || type,
     normalized_description:description, location:report.location.trim().replace(/\s+/g,' '),
     occurred_on:report.occurred_on, occurred_at:report.occurred_at, colours,
-    uncertainty:{ category_unmapped:!aliases[type], colour_not_stated:colours.length===0 } };
+    uncertainty:{ category_unmapped:!report.category && !aliases[type], colour_not_stated:colours.length===0 } };
 }
 
 async function signedInUser(request: Request, body: Record<string,unknown>, projectUrl: string) {
@@ -162,7 +164,7 @@ async function analyzeReport(db: ReturnType<typeof createClient>, reportId: stri
 async function processReport(db: ReturnType<typeof createClient>, reportId: string,
   usage: {model:string;input_tokens:number;output_tokens:number}) {
   const { data:report, error:readError } = await db.from('itemtrace_reports')
-    .select('id,report_type,item_type,description,location,occurred_on,occurred_at,contact_method,contact_value,validation_status,status,created_at,photo_url,tags,photo_tagged_at')
+    .select('id,report_type,item_type,description,location,occurred_on,occurred_at,contact_method,contact_value,validation_status,status,created_at,photo_url,tags,photo_tagged_at,category')
     .eq('id',reportId).single();
   if (readError || !report || report.validation_status !== 'valid') throw new Error('Valid report unavailable');
   const settings = await loadSettings(db);

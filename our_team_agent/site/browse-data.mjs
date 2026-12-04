@@ -13,7 +13,9 @@ export function filterBoardItems(items,filters={}) {
 }
 
 export function boardOptions(items,key) {
-  return [...new Set(items.map(item=>item[key]).filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b)));
+  const values=items.map(item=>item[key]).filter(Boolean);
+  if (key==='category') values.push('other');
+  return [...new Set(values)].sort((a,b)=>String(a).localeCompare(String(b)));
 }
 
 export function canRequestPublicClaim(item) {

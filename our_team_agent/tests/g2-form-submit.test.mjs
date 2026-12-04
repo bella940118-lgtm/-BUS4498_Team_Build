@@ -27,7 +27,8 @@ test('signed-in Save report calls Edge Function with a valid retry ID and render
     globalThis.document = {querySelector:id=>nodes[id],createElement:()=>element()};
     globalThis.window = {supabase:{createClient:()=>({auth:{getSession:async()=>({data:{session}}),onAuthStateChange:()=>{}}})}};
     globalThis.FormData = class { constructor(form){this.form=form} *[Symbol.iterator](){
-      if (this.form===nodes['#report-form']) {yield ['report_type','lost'];yield ['item_type','backpack'];
+      if (this.form===nodes['#report-form']) {yield ['report_type','lost'];yield ['category','other'];yield ['item_type','tote/cloth bag'];
+        yield ['description','Blue cotton tote with sun patch'];
         yield ['contact_method','email'];yield ['contact_value',contact.value];}
     }};
     Object.defineProperty(globalThis,'crypto',{configurable:true,value:{getRandomValues(bytes){bytes.fill(7);return bytes}}});
@@ -43,6 +44,9 @@ test('signed-in Save report calls Edge Function with a valid retry ID and render
     assert.equal(sent.url,'https://example.supabase.co/functions/v1/itemtrace-agent');
     assert.equal(sent.headers.apikey,'sb_publishable_test');
     assert.equal(sent.body.session_token,'test-session');
+    assert.equal(sent.body.report.category,'other');
+    assert.equal(sent.body.report.item_type,'tote/cloth bag');
+    assert.equal(sent.body.report.description,'Blue cotton tote with sun patch');
     assert.match(sent.body.client_request_id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.equal(sent.body.report.contact_value,'student@example.edu');
     assert.ok(nodes['#report-form'].resetCount > 0);

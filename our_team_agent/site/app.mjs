@@ -199,7 +199,7 @@ form.addEventListener('submit',async event => {
       result.append(desk);
     }
     if (data.status==='needs_review') result.append(showFieldErrors(data.reasons));
-    if (data.standardized) { const row=document.createElement('p'); row.textContent=`Standard category: ${data.standardized.category}; colours: ${data.standardized.colours.join(', ') || 'not stated'}.`; result.append(row); }
+    if (data.standardized) { const row=document.createElement('p'); row.textContent=`Standard category: ${data.standardized.category==='other' ? 'Other' : data.standardized.category}; colours: ${data.standardized.colours.join(', ') || 'not stated'}.`; result.append(row); }
     if (data.retrieval) { const row=document.createElement('p'); row.textContent=`${data.retrieval.result_count} candidate report(s) retrieved.`; result.append(row); }
     const refresh = document.createElement('button'); refresh.type='button'; refresh.textContent='Refresh this status';
     refresh.addEventListener('click',async () => {
