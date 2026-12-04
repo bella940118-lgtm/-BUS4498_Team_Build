@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { BUILDINGS_LAYER_URL, officialBuildingName, initializeCampusMap } from '../site/campus-map.mjs';
+import { BUILDINGS_LAYER_URL, CAMPUS_EXTENT, officialBuildingName, initializeCampusMap } from '../site/campus-map.mjs';
 
 test('official campus building click fills editable Location with the canonical name', async () => {
-  let layer, clickHandler, inputEvents = 0;
+  let layer, clickHandler, inputEvents = 0, hitResults;
   class FeatureLayer {
     constructor(options) { this.options = options; layer = this; }
     async load() { return this; }
@@ -17,9 +17,7 @@ test('official campus building click fills editable Location with the canonical 
     addEventListener(type, handler) { assert.equal(type, 'arcgisViewClick'); clickHandler = handler; },
     async hitTest(_point, options) {
       assert.equal(options.include, layer);
-      return { results: [{ graphic: { layer, attributes: {
-        Full_Name: '  Robert E. Kennedy Library  ', RefName: 'Kennedy Library', Facility: '35',
-      } } }] };
+      return { results: hitResults };
     },
   };
   const locationInput = { value: '', dispatchEvent(event) { assert.equal(event.type, 'input'); inputEvents++; } };
@@ -33,12 +31,28 @@ test('official campus building click fills editable Location with the canonical 
   assert.equal(layer.options.url, BUILDINGS_LAYER_URL);
   assert.deepEqual(layer.options.outFields, ['Facility', 'RefName', 'Full_Name']);
   assert.equal(mapElement.hidden, false);
+  assert.deepEqual(mapElement.extent, CAMPUS_EXTENT);
+  assert.deepEqual(mapElement.constraints.geometry, CAMPUS_EXTENT);
+  assert.equal(mapElement.constraints.minZoom, 16);
+  hitResults = [{ graphic: { layer, attributes: {
+    Full_Name: '  Robert E. Kennedy Library  ', RefName: 'Kennedy Library', Facility: '35',
+  } } }];
   await clickHandler({ detail: { x: 10, y: 20 } });
   assert.equal(locationInput.value, 'Robert E. Kennedy Library');
   assert.equal(inputEvents, 1);
   assert.match(statusElement.textContent, /Building 35/);
   locationInput.value = 'Near the library entrance';
   assert.equal(locationInput.value, 'Near the library entrance');
+  hitResults = [];
+  await clickHandler({ detail: { x: 30, y: 40 } });
+  assert.equal(locationInput.value, 'Near the library entrance');
+  assert.equal(inputEvents, 1);
+  assert.equal(statusElement.textContent, 'Off-campus? Type the location above.');
+  hitResults = [{ graphic: { layer: { id: 'basemap' }, attributes: { Full_Name: 'Off-campus place' } } }];
+  await clickHandler({ detail: { x: 50, y: 60 } });
+  assert.equal(locationInput.value, 'Near the library entrance');
+  assert.equal(inputEvents, 1);
+  assert.equal(statusElement.textContent, 'Off-campus? Type the location above.');
   assert.equal(officialBuildingName({ RefName: 'University Union' }), 'University Union');
   assert.equal(officialBuildingName({ RefName: '42P' }), '');
 });

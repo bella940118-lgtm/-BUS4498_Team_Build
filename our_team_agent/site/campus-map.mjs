@@ -1,4 +1,10 @@
 export const BUILDINGS_LAYER_URL = 'https://services6.arcgis.com/2p89s65aBU4qN9v4/arcgis/rest/services/Building_Footprints/FeatureServer/44';
+// Initial extent from the Cal Poly Interactive Map WebMap (Web Mercator).
+export const CAMPUS_EXTENT = {
+  type: 'extent', xmin: -13432751.375470314, ymin: 4203973.025551711,
+  xmax: -13430233.730851106, ymax: 4205697.636002441,
+  spatialReference: { wkid: 102100 },
+};
 
 export function officialBuildingName(attributes) {
   const fullName = typeof attributes?.Full_Name === 'string' ? attributes.Full_Name.trim() : '';
@@ -47,13 +53,18 @@ export async function initializeCampusMap({mapElement, locationInput, statusElem
   });
   mapElement.hidden = false;
   await mapElement.viewOnReady();
+  mapElement.constraints = {
+    geometry: { ...CAMPUS_EXTENT }, minZoom: 16, maxZoom: 20, rotationEnabled: false,
+  };
+  mapElement.extent = { ...CAMPUS_EXTENT };
   await buildings.load();
   mapElement.map.add(buildings);
   mapElement.addEventListener('arcgisViewClick', async event => {
     try {
       const hit = await mapElement.hitTest(event.detail, { include: buildings });
       const feature = hit.results.find(result => result.graphic?.layer === buildings)?.graphic;
-      if (feature && !pickBuilding(feature.attributes, locationInput, statusElement))
+      if (!feature) statusElement.textContent = 'Off-campus? Type the location above.';
+      else if (!pickBuilding(feature.attributes, locationInput, statusElement))
         statusElement.textContent = 'That building has no name on the campus map. Type the location above.';
     } catch { statusElement.textContent = 'Could not select that building. You can type the location above.'; }
   });
