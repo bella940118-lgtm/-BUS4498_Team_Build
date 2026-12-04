@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="tailwind-built.css">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.mjs"></script>
+  <script type="module" src="campus-map-ui.mjs"></script>
 </head>
 <body class="site-shell bg-stone-50 text-neutral-950 antialiased">
   <a class="skip-link" href="#page-title">Skip to main content</a>
@@ -39,6 +40,12 @@
           <div class="form-section"><h3 class="form-section-heading">Time and location</h3><div class="form-section-body">
           <label class="field-label">Date <span class="field-help" id="date-help">When was it lost or found?</span><input class="field-control" name="occurred_on" type="date" aria-describedby="date-help"></label>
           <div class="grid gap-5 sm:grid-cols-2"><label class="field-label">Location <span class="field-help" id="location-help">Where did you last see or find it?</span><input class="field-control" name="location" maxlength="240" placeholder="e.g. library entrance" aria-describedby="location-help"></label><label class="field-label">Approximate time <span class="field-help" id="time-help">Your best estimate is fine.</span><input class="field-control" name="occurred_at" type="time" aria-describedby="time-help"></label></div>
+          <div class="campus-map-picker" aria-label="Optional campus building picker">
+            <div class="campus-map-heading"><strong>Pick a campus building</strong><span>Optional · click a building to fill Location</span></div>
+            <arcgis-map id="campus-map" center="-120.65872,35.30024" zoom="16" basemap="osm" aria-label="Cal Poly San Luis Obispo campus buildings" hidden><arcgis-zoom slot="top-left"></arcgis-zoom></arcgis-map>
+            <p id="campus-map-status" role="status">The map loads after sign-in. You can always type a location above.</p>
+            <a href="https://maps.calpoly.edu/" target="_blank" rel="noopener noreferrer">Open the official Cal Poly Interactive Map</a>
+          </div>
           </div></div>
           <div class="form-section"><h3 class="form-section-heading">Contact information</h3><div class="form-section-body">
           <div class="grid gap-5 sm:grid-cols-2"><label class="field-label">Contact method <span class="field-help" id="contact-method-help">Email is the supported contact method.</span><select class="field-control" name="contact_method" aria-describedby="contact-method-help"><option value="email">Email</option></select></label><label class="field-label">Your email <span class="field-help" id="email-help">This is your signed-in account email.</span><input class="field-control" name="contact_value" type="email" autocomplete="off" readonly aria-describedby="email-help"></label></div>
