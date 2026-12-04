@@ -42,6 +42,7 @@
           <div class="grid gap-5 sm:grid-cols-2"><label class="field-label">Location <span class="field-help" id="location-help">Where did you last see or find it?</span><input class="field-control" name="location" maxlength="240" placeholder="e.g. library entrance" aria-describedby="location-help"></label><label class="field-label">Approximate time <span class="field-help" id="time-help">Your best estimate is fine.</span><input class="field-control" name="occurred_at" type="time" aria-describedby="time-help"></label></div>
           <div class="campus-map-picker" aria-label="Optional campus building picker">
             <div class="campus-map-heading"><strong>Pick a campus building</strong><span>Optional · click a building to fill Location</span></div>
+            <p id="campus-map-readiness" class="campus-map-readiness" role="status">Building picker loading…</p>
             <arcgis-map id="campus-map" center="-120.65872,35.30024" zoom="16" basemap="osm" aria-label="Cal Poly San Luis Obispo campus buildings" hidden><arcgis-zoom slot="top-left"></arcgis-zoom></arcgis-map>
             <p id="campus-map-status" role="status">The map loads after sign-in. You can always type a location above.</p>
             <a href="https://maps.calpoly.edu/" target="_blank" rel="noopener noreferrer">Open the official Cal Poly Interactive Map</a>

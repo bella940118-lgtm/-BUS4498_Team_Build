@@ -19,8 +19,8 @@ export function pickBuilding(attributes, locationInput, statusElement) {
   locationInput.value = name;
   locationInput.dispatchEvent(new Event('input', { bubbles: true }));
   const number = String(attributes?.Facility || '').trim();
-  statusElement.textContent = number ? `Selected ${name} (Building ${number}). You can edit the location above.`
-    : `Selected ${name}. You can edit the location above.`;
+  statusElement.textContent = number ? `Selected: ${name} (Building ${number}). You can edit the location above.`
+    : `Selected: ${name}. You can edit the location above.`;
   return true;
 }
 
@@ -40,8 +40,9 @@ export function loadArcGIS() {
   });
 }
 
-export async function initializeCampusMap({mapElement, locationInput, statusElement, loadSdk = loadArcGIS}) {
-  statusElement.textContent = 'Loading the Cal Poly campus map…';
+export async function initializeCampusMap({mapElement, locationInput, statusElement, readinessElement, loadSdk = loadArcGIS}) {
+  readinessElement.textContent = 'Loading campus building list…';
+  statusElement.textContent = 'You can always type a location above.';
   const sdk = await loadSdk();
   const FeatureLayer = await sdk.import('@arcgis/core/layers/FeatureLayer.js');
   const buildings = new FeatureLayer({
@@ -51,6 +52,7 @@ export async function initializeCampusMap({mapElement, locationInput, statusElem
     renderer: { type: 'simple', symbol: { type: 'simple-fill', color: [21, 71, 52, 0.25],
       outline: { color: [21, 71, 52, 0.9], width: 1 } } },
   });
+  mapElement.inert = true;
   mapElement.hidden = false;
   await mapElement.viewOnReady();
   mapElement.constraints = {
@@ -59,14 +61,33 @@ export async function initializeCampusMap({mapElement, locationInput, statusElem
   mapElement.extent = { ...CAMPUS_EXTENT };
   await buildings.load();
   mapElement.map.add(buildings);
+  const layerView = await mapElement.whenLayerView(buildings);
+  let highlighted = null, clickSequence = 0;
   mapElement.addEventListener('arcgisViewClick', async event => {
+    const sequence = ++clickSequence;
     try {
-      const hit = await mapElement.hitTest(event.detail, { include: buildings });
-      const feature = hit.results.find(result => result.graphic?.layer === buildings)?.graphic;
-      if (!feature) statusElement.textContent = 'Off-campus? Type the location above.';
-      else if (!pickBuilding(feature.attributes, locationInput, statusElement))
+      const point = event.detail?.mapPoint || mapElement.toMap(event.detail);
+      if (!point) throw new Error('Map click has no location');
+      const result = await buildings.queryFeatures({
+        geometry: point, spatialRelationship: 'intersects',
+        outFields: ['Facility', 'RefName', 'Full_Name'], returnGeometry: false,
+      });
+      if (sequence !== clickSequence) return;
+      const feature = result.features?.find(graphic => officialBuildingName(graphic.attributes));
+      if (feature && pickBuilding(feature.attributes, locationInput, statusElement)) {
+        try { highlighted?.remove(); highlighted = layerView.highlight(feature); }
+        catch { /* The selected name remains visible if highlighting is unavailable. */ }
+      } else if (result.features?.length)
         statusElement.textContent = 'That building has no name on the campus map. Type the location above.';
-    } catch { statusElement.textContent = 'Could not select that building. You can type the location above.'; }
+      else statusElement.textContent = 'Off-campus? Type the location above.';
+    } catch {
+      if (sequence !== clickSequence) return;
+      readinessElement.textContent = 'Building picker unavailable — type the location above.';
+      statusElement.textContent = 'Could not check that building. Type the location above.';
+      mapElement.inert = true;
+    }
   });
+  mapElement.inert = false;
+  readinessElement.textContent = 'Building list ready';
   statusElement.textContent = 'Click a building to fill Location, or type a location above.';
 }

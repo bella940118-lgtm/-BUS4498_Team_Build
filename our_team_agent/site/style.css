@@ -174,6 +174,7 @@ button:disabled{cursor:wait;opacity:.6}
 .campus-map-heading strong{font-family:'Archivo',sans-serif;font-size:1rem;font-weight:800}
 .campus-map-heading span,.campus-map-picker>p,.campus-map-picker>a{font-size:.875rem;line-height:1.5}
 .campus-map-heading span,.campus-map-picker>p{color:var(--slate)}
+.campus-map-readiness{font-weight:800;color:var(--green)!important}
 .campus-map-picker arcgis-map{display:block;width:100%;height:20rem;margin-top:.9rem;border:1px solid var(--line);border-radius:.45rem;overflow:hidden;background:#e8efea}
 .campus-map-picker arcgis-map[hidden]{display:none}
 .campus-map-picker>p{margin:.75rem 0 0}
