@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { analyzeCandidates } from './t4.mjs';
-import { autoApprovalAssessment } from './auto-approve.mjs';
+import { applyAutoApproval } from './auto-approve.mjs';
 import { assessAmbiguousDescriptions } from './ambiguity.mjs';
 import { analyzePhoto, parseUserTags } from './photo-tags.mjs';
 import { publicBoardItem } from './public-board.mjs';
@@ -167,23 +167,22 @@ async function analyzeReport(db: ReturnType<typeof createClient>, reportId: stri
       const score=result.scores.find(row=>row.report_id===result.top_candidate_id);
       const candidate=record.retrieval?.candidates?.find(row=>row.report_id===result.top_candidate_id);
       if (!score || !candidate) return {...data,analysis:{ranked:result.scores,top_candidate_id:result.top_candidate_id}};
-      const assessment=autoApprovalAssessment(record.standardized,candidate,score,
-        settings.auto_approve_threshold.decimal_value,result.model_used);
-      const {error:reasonError}=await db.rpc('itemtrace_record_auto_review_reasons',{
-        p_report_id:reportId,p_reasons:assessment.reasons});
-      if (reasonError) return {...data,analysis:{ranked:result.scores,top_candidate_id:result.top_candidate_id}};
-      if (assessment.approved) {
-        const {data:approval,error:approvalError}=await db.rpc('itemtrace_auto_approve',{
-          p_report_id:reportId,p_candidate_id:result.top_candidate_id,p_conditions:assessment.conditions});
-        if (!approvalError && approval?.case_id) {
-          let delivery={status:'pending'};
-          try {delivery=await notifyApprovedMatch(db,approval.case_id);} catch { /* Pending email stays visible for retry. */ }
-          return {...data,status:delivery.status==='sent'?'notified':'awaiting_notification',
-            analysis:{ranked:result.scores,top_candidate_id:result.top_candidate_id},auto_approved:true,email_status:delivery.status};
-        }
-        await db.rpc('itemtrace_record_auto_review_reasons',{
-          p_report_id:reportId,p_reasons:['Automatic approval could not be recorded; reviewer decision required']});
-      }
+      let outcome;
+      try {outcome=await applyAutoApproval({report:record.standardized,candidate,score,
+        threshold:settings.auto_approve_threshold.decimal_value,modelUsed:result.model_used,
+        recordReasons:async (reasons:string[])=>{
+          const {error}=await db.rpc('itemtrace_record_auto_review_reasons',{p_report_id:reportId,p_reasons:reasons});
+          if (error) throw new Error('Could not save auto-review reasons');
+        },
+        approve:async (conditions:Record<string,unknown>)=>{
+          const {data:approval,error}=await db.rpc('itemtrace_auto_approve',{
+            p_report_id:reportId,p_candidate_id:result.top_candidate_id,p_conditions:conditions});
+          if (error) throw new Error('Could not record agent approval');
+          return approval;
+        },
+        notify:(caseId:string)=>notifyApprovedMatch(db,caseId)});}
+      catch {return {...data,analysis:{ranked:result.scores,top_candidate_id:result.top_candidate_id}};}
+      return {...data,...outcome,analysis:{ranked:result.scores,top_candidate_id:result.top_candidate_id}};
     }
     return { ...data, analysis:{ ranked:result.scores, top_candidate_id:result.top_candidate_id } };
   } catch (failure) {

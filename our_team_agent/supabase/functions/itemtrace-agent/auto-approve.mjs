@@ -45,3 +45,20 @@ export function autoApprovalAssessment(report,candidate,score,threshold,modelUse
     threshold:Number(threshold),
   }};
 }
+
+export async function applyAutoApproval({report,candidate,score,threshold,modelUsed=false,
+  recordReasons,approve,notify}) {
+  const assessment=autoApprovalAssessment(report,candidate,score,threshold,modelUsed);
+  await recordReasons(assessment.reasons);
+  if (!assessment.approved) return {status:'awaiting_review',assessment};
+  let approval;
+  try {approval=await approve(assessment.conditions);} catch { /* A failed approval stays with a reviewer. */ }
+  if (!approval?.case_id) {
+    await recordReasons(['Automatic approval could not be recorded; reviewer decision required']);
+    return {status:'awaiting_review',assessment};
+  }
+  let delivery={status:'pending'};
+  try {delivery=await notify(approval.case_id);} catch { /* An unsent notice remains pending. */ }
+  return {status:delivery.status==='sent'?'notified':'awaiting_notification',assessment,
+    auto_approved:true,email_status:delivery.status};
+}

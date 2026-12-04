@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {autoApprovalAssessment} from '../supabase/functions/itemtrace-agent/auto-approve.mjs';
+import {autoApprovalAssessment,applyAutoApproval} from '../supabase/functions/itemtrace-agent/auto-approve.mjs';
 import {approvedMatchEmail,approvedFinderEmail} from '../supabase/functions/itemtrace-agent/email.mjs';
 
 const lost={standardized:{report_type:'lost',category:'bags',original:{item_type:'blue canvas backpack'},
@@ -37,10 +37,37 @@ test('near labels, model ambiguity, or score below threshold stay in human revie
   assert.ok(autoApprovalAssessment(lost,found,{...score,score:0.8},0.85).reasons.some(reason=>reason.includes('threshold')));
 });
 
+test('clear pair records agent approval, invokes notification, and advances only on sent receipt',async()=>{
+  const calls=[];
+  const inputs={report:lost,candidate:found,score,threshold:0.85,
+    recordReasons:async reasons=>calls.push(['reasons',reasons]),
+    approve:async conditions=>{calls.push(['approve',conditions]);return {case_id:'case-1'};},
+    notify:async caseId=>{calls.push(['notify',caseId]);return {status:'sent'};}};
+  const sent=await applyAutoApproval(inputs);
+  assert.equal(sent.status,'notified');
+  assert.deepEqual(calls.map(call=>call[0]),['reasons','approve','notify']);
+  assert.equal(calls[1][1].same_location,true);
+  const pending=await applyAutoApproval({...inputs,notify:async()=>({status:'pending'})});
+  assert.equal(pending.status,'awaiting_notification');
+  assert.equal(pending.auto_approved,true);
+});
+
+test('location and date holds do not call approval or notification',async()=>{
+  for (const candidate of [{...found,location:'Library'},{...found,occurred_on:'2026-12-13'}]) {
+    const reasons=[];
+    const outcome=await applyAutoApproval({report:lost,candidate,score,threshold:0.85,
+      recordReasons:async list=>reasons.push(...list),
+      approve:async()=>{throw new Error('must not approve');},
+      notify:async()=>{throw new Error('must not notify');}});
+    assert.equal(outcome.status,'awaiting_review');
+    assert.ok(reasons.length>0);
+  }
+});
+
 test('agent and reviewer approvals use two private email notices and require both receipts',()=>{
   const edge=readFileSync(new URL('../supabase/functions/itemtrace-agent/index.ts',import.meta.url),'utf8');
   assert.match(edge,/itemtrace_auto_approve/);
-  assert.match(edge,/notifyApprovedMatch\(db,approval\.case_id\)/);
+  assert.match(edge,/notify:\(caseId:string\)=>notifyApprovedMatch\(db,caseId\)/);
   assert.match(edge,/\['lost',lost,approvedMatchEmail/);
   assert.match(edge,/\['found',found,approvedFinderEmail/);
   assert.match(edge,/outcomes\.every\(delivery=>delivery\.status==='sent'\)/);
