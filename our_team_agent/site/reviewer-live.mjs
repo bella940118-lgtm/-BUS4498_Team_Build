@@ -15,6 +15,10 @@ const reportQueueStatus = document.querySelector('#report-queue-status');
 const loadMoreReports = document.querySelector('#load-more-reports');
 const claimQueue = document.querySelector('#claim-queue');
 const claimQueueStatus = document.querySelector('#claim-queue-status');
+const publicClaimQueue = document.querySelector('#public-claim-queue');
+const publicClaimQueueStatus = document.querySelector('#public-claim-queue-status');
+const loadMorePublicClaims = document.querySelector('#load-more-public-claims');
+let nextPublicClaimOffset = 0;
 const emailQueue = document.querySelector('#email-queue');
 const emailQueueStatus = document.querySelector('#email-queue-status');
 let nextReportOffset = null;
@@ -54,6 +58,7 @@ async function refresh() {
   await refreshReviewQueue();
   await refreshClarificationQueue();
   await refreshClaimableCases();
+  await refreshPublicClaims();
   await refreshEmailQueue();
   await refreshReportQueue();
 }
@@ -100,6 +105,8 @@ function renderReport(item) {
   const tags = document.createElement('p'); tags.textContent=tagSummary(item.tags);
   const claim = document.createElement('p');
   if (item.claim) claim.textContent=`Claimed ${new Date(item.claim.claimed_at).toLocaleString()} · recipient report ${displayReportId(item.claim.recipient_report_id)}`;
+  const publicClaim = document.createElement('p');
+  if (item.public_claim) publicClaim.textContent=`Public pickup request · item ${displayReportId(item.report_id)} · ${new Date(item.public_claim.requested_at).toLocaleString()} · confirmation email ${item.public_claim.email_status}`;
   const historyTitle = document.createElement('h4');
   historyTitle.className = 'border-t border-stone-200 pt-3 text-xs font-bold uppercase tracking-wide text-stone-600';
   historyTitle.textContent = 'Status history';
@@ -126,6 +133,7 @@ function renderReport(item) {
   if (!audit.children.length) { const row=document.createElement('li'); row.textContent='No correction or reviewer action recorded'; audit.append(row); }
   card.append(head,code,id,detail,meta,tags);
   if (item.claim) card.append(claim);
+  if (item.public_claim) card.append(publicClaim);
   card.append(historyTitle,history,auditTitle,audit);
   void appendPrivatePhoto(card,item.photo_url);
   return card;
@@ -348,6 +356,28 @@ async function refreshAutoQueue() {
   }
 }
 
+async function refreshPublicClaims(reset=true) {
+  if (!client || !current) return;
+  if (reset) {nextPublicClaimOffset=0;publicClaimQueue.textContent='Loading pickup requests…';}
+  if (nextPublicClaimOffset===null) return;
+  const offset=nextPublicClaimOffset;
+  const response=await callAgent('get_report_queue',{status_filter:'claim_pending_pickup',offset});
+  if (reset) publicClaimQueue.replaceChildren();
+  for (const item of response.items) {
+    const card=document.createElement('article');card.className='queue-card space-y-2';
+    const id=document.createElement('h4');id.className='font-mono text-2xl font-bold';id.textContent=displayReportId(item.report_id);
+    const details=document.createElement('p');details.textContent=`${item.item_type || 'Found item'} · ${item.location || 'Location unknown'} · ${item.occurred_on || 'Date unknown'}`;
+    const status=document.createElement('p');status.textContent=item.public_claim
+      ? `Requested ${new Date(item.public_claim.requested_at).toLocaleString()} · confirmation email ${item.public_claim.email_status}`
+      : 'Pickup request recorded';
+    card.append(id,details,status);publicClaimQueue.append(card);
+  }
+  if (reset && !response.items.length) publicClaimQueue.textContent='No public pickup requests are waiting.';
+  nextPublicClaimOffset=response.next_offset;
+  loadMorePublicClaims.hidden=nextPublicClaimOffset===null;
+  publicClaimQueueStatus.textContent=`Showing ${offset+response.items.length} of ${response.total} pickup request(s).`;
+}
+
 async function refreshClaimableCases() {
   if (!client || !current) return;
   claimQueue.textContent='Loading approved cases…';
@@ -477,6 +507,16 @@ document.querySelector('#refresh-auto-queue').addEventListener('click',async()=>
 document.querySelector('#refresh-claim-queue').addEventListener('click',async()=>{
   try {await refreshClaimableCases();await refreshStats();claimQueueStatus.textContent='Approved cases refreshed.';}
   catch(error){claimQueueStatus.textContent=`Could not load approved cases: ${error.message}`;}
+});
+document.querySelector('#refresh-public-claims').addEventListener('click',async()=>{
+  try {await refreshPublicClaims();publicClaimQueueStatus.textContent+=' Refreshed.';}
+  catch(error){publicClaimQueueStatus.textContent=`Could not load pickup requests: ${error.message}`;}
+});
+loadMorePublicClaims.addEventListener('click',async()=>{
+  loadMorePublicClaims.disabled=true;
+  try {await refreshPublicClaims(false);}
+  catch(error){publicClaimQueueStatus.textContent=`Could not load more pickup requests: ${error.message}`;}
+  finally {loadMorePublicClaims.disabled=false;}
 });
 document.querySelector('#refresh-email-queue').addEventListener('click',async()=>{
   try {await refreshEmailQueue();emailQueueStatus.textContent='Email queue refreshed.';}

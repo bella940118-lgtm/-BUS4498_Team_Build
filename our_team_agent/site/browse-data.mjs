@@ -19,5 +19,5 @@ export function boardOptions(items,key) {
 }
 
 export function canRequestPublicClaim(item) {
-  return item.report_type==='found' && ['no_match_found','waiting_matching'].includes(item.status);
+  return item.report_type==='found' && !['claim_pending_pickup','claimed'].includes(item.status);
 }

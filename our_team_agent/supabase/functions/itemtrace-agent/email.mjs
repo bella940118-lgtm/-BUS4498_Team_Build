@@ -7,6 +7,22 @@ export function safeItemName(value) {
     .trim().slice(0,120) || 'item';
 }
 
+export function shortItemId(reportId) {
+  return `IT-${String(reportId || '').slice(0,8).toUpperCase()}`;
+}
+
+export function claimConfirmationEmail(item,reportId,desk) {
+  const name=safeItemName(item),itemId=shortItemId(reportId);
+  return {subject:`ItemTrace: claim confirmation for ${itemId}`,
+    text:`Your ${name} is being held at the Lost & Found Center.\n\nITEM ID: ${itemId}\n\nBring this item ID AND your student ID to collect it. Staff will verify ownership in person.\n\nDesk address: ${desk.location}\nPhone: ${desk.phone}\nHours: ${desk.hours}\n\nThe finder's and other reporters' contact details remain private.`};
+}
+
+export function claimConfirmationHtml(text) {
+  const escape=value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const itemId=/\bIT-[0-9A-F]{8}\b/.exec(text)?.[0] || '';
+  return `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#154734;max-width:560px">${itemId ? `<p style="font-size:14px;font-weight:700">Bring this item ID to the desk</p><p style="font-size:32px;font-weight:800;letter-spacing:.06em;margin:8px 0 20px">${itemId}</p>` : ''}<p>${escape(text).replace(/\n/g,'<br>')}</p></div>`;
+}
+
 export function approvedMatchEmail(item,desk,approvedBy='reviewer') {
   const name=safeItemName(item);
   return {subject:`ItemTrace: possible match for ${name}`,
@@ -47,7 +63,8 @@ export async function sendRecordedEmail({db,apiKey,eventKey,kind,reportId=null,t
     if (!apiKey) throw new Error('RESEND_API_KEY is unavailable');
     const response=await fetcher('https://api.resend.com/emails',{
       method:'POST',headers:{Authorization:`Bearer ${apiKey}`,'Content-Type':'application/json','Idempotency-Key':eventKey},
-      body:JSON.stringify({from:'ItemTrace <onboarding@resend.dev>',to:[row.recipient_email],subject,text}),
+      body:JSON.stringify({from:'ItemTrace <onboarding@resend.dev>',to:[row.recipient_email],subject,text,
+        ...(kind==='claim_confirmation'?{html:claimConfirmationHtml(text)}:{})}),
       signal:AbortSignal.timeout(15000),
     });
     const body=await response.json().catch(()=>({}));

@@ -1,7 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {approvedMatchEmail,foundCandidateEmail,thankYouEmail,safeItemName,sendRecordedEmail} from '../supabase/functions/itemtrace-agent/email.mjs';
+import {approvedMatchEmail,claimConfirmationEmail,foundCandidateEmail,thankYouEmail,safeItemName,sendRecordedEmail} from '../supabase/functions/itemtrace-agent/email.mjs';
+
+test('public claim queues a private confirmation with a prominent item ID and desk details',async()=>{
+  const desk={location:'Cal Poly Lost & Found, Building 70',phone:'805-756-5555',hours:'Monday–Friday, 7:30 AM – 4:30 PM'};
+  const message=claimConfirmationEmail('red backpack','4ce725e1-3b7e-4970-9def-7e364513f77a',desk);
+  assert.match(message.text,/ITEM ID: IT-4CE725E1/);
+  assert.match(message.text,/student ID/);
+  assert.match(message.text,/Building 70/);
+  assert.match(message.text,/805-756-5555/);
+  assert.match(message.text,/7:30 AM/);
+  const db=memoryDb();
+  const pending=await sendRecordedEmail({db,apiKey:null,eventKey:'claim-confirmation:claim-1',kind:'claim_confirmation',
+    reportId:'4ce725e1-3b7e-4970-9def-7e364513f77a',to:'claimant@example.edu',...message,
+    fetcher:async()=>{throw new Error('must not send without key');}});
+  assert.equal(pending.status,'pending');
+  assert.equal(db.row.delivery_status,'pending');
+  assert.match(db.row.body_text,/IT-4CE725E1/);
+  let sentPayload;
+  const sent=await sendRecordedEmail({db,apiKey:'test-key',eventKey:'claim-confirmation:claim-1',kind:'claim_confirmation',
+    reportId:'4ce725e1-3b7e-4970-9def-7e364513f77a',to:'claimant@example.edu',...message,
+    fetcher:async(_url,options)=>{sentPayload=JSON.parse(options.body);return {ok:true,status:200,json:async()=>({id:'receipt-1'})};}});
+  assert.equal(sent.status,'sent');
+  assert.match(sentPayload.html,/font-size:32px[^>]*>IT-4CE725E1/);
+  assert.ok(!JSON.stringify(sentPayload).includes('finder@example.edu'));
+});
 
 function memoryDb() {
   let row=null;

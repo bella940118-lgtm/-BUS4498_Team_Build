@@ -306,6 +306,14 @@ button:disabled{cursor:wait;opacity:.6}
 .claim-dialog-head .browse-eyebrow{color:var(--gold-ink)}
 .claim-dialog>p{line-height:1.55}
 .claim-dialog .claim-item{margin:1.2rem 0 .25rem;font-family:'Archivo',Arial,sans-serif;font-size:1.15rem;font-weight:800}
+.claim-item-preview{display:grid;grid-template-columns:minmax(7rem,10rem) minmax(0,1fr);gap:1rem;align-items:start;margin:1.2rem 0}
+.claim-item-preview>img,.claim-item-preview>.board-photo-placeholder{width:100%;height:8rem;border-radius:.5rem;object-fit:cover}
+.claim-item-preview>.board-photo-placeholder{display:grid;place-items:center;padding:.7rem;background:var(--green-tint);text-align:center}
+.claim-item-preview>[hidden]{display:none}
+.claim-item-preview .claim-item{margin:0 0 .35rem}
+.claim-item-preview .claim-desk{margin:.7rem 0 0;padding:.8rem}
+.board-claim-state{color:var(--green);font-size:.82rem;font-weight:800}
+@media(max-width:480px){.claim-item-preview{grid-template-columns:1fr}.claim-item-preview>img,.claim-item-preview>.board-photo-placeholder{height:11rem}}
 .claim-desk{display:grid;grid-template-columns:auto 1fr;gap:.45rem 1rem;margin:1rem 0;padding:1rem;border-radius:.5rem;background:var(--green-tint);font-size:.88rem}
 .claim-desk dt{color:var(--slate);font-weight:700}
 .claim-desk dd{margin:0;font-weight:600;overflow-wrap:anywhere}

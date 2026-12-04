@@ -36,10 +36,20 @@ async function openClaim(item) {
   claimForm.reset();claimForm.hidden=false;claimSubmit.disabled=true;
   claimStatus.textContent='Loading counter information…';
   document.querySelector('#claim-item-name').textContent=item.item_type;
+  document.querySelector('#claim-item-id').textContent=displayReportId(item.report_id);
+  document.querySelector('#claim-item-location').textContent=item.location || 'Location not provided';
+  document.querySelector('#claim-item-date').textContent=[item.occurred_on,item.occurred_at].filter(Boolean).join(' · ') || 'Date not provided';
+  const photo=document.querySelector('#claim-item-photo');
+  const photoUrl=safePhotoUrl(item.photo_url);
+  photo.hidden=!photoUrl;
+  if (photoUrl) {photo.src=photoUrl;photo.alt=`Photo of ${item.item_type}`;}
+  else photo.removeAttribute('src');
+  document.querySelector('#claim-item-no-photo').hidden=Boolean(photoUrl);
   for (const id of ['#claim-desk-location','#claim-desk-phone','#claim-desk-hours']) document.querySelector(id).textContent='Loading…';
   claimDialog.showModal();
   try {
     const {desk}=await publicAction('get_desk_info');
+    if (claimItem!==item || !claimDialog.open) return;
     document.querySelector('#claim-desk-location').textContent=desk.location;
     document.querySelector('#claim-desk-phone').textContent=desk.phone;
     document.querySelector('#claim-desk-hours').textContent=desk.hours;
@@ -71,16 +81,17 @@ function makeText(tag,content,className='') {
   const node=document.createElement(tag); node.textContent=content; if (className) node.className=className; return node;
 }
 
+function safePhotoUrl(value) {
+  try { const photo=new URL(value); return photo.origin===new URL(ITEMTRACE_SUPABASE_URL).origin ? photo.href : null; }
+  catch { return null; }
+}
+
 function makeCard(item) {
   const card=document.createElement('article'); card.className='board-card';
   const media=document.createElement('div'); media.className='board-card-media';
-  if (item.photo_url) {
-    try {
-      const photo=new URL(item.photo_url);
-      if (photo.origin===new URL(ITEMTRACE_SUPABASE_URL).origin) {
-        const image=document.createElement('img');image.src=photo.href;image.alt=`Photo of ${item.item_type}`;image.loading='lazy';image.referrerPolicy='no-referrer';media.append(image);
-      }
-    } catch { /* Keep the placeholder if a photo link is unavailable. */ }
+  const photoUrl=safePhotoUrl(item.photo_url);
+  if (photoUrl) {
+    const image=document.createElement('img');image.src=photoUrl;image.alt=`Photo of ${item.item_type}`;image.loading='lazy';image.referrerPolicy='no-referrer';media.append(image);
   }
   if (!media.children.length) media.append(makeText('span','No photo provided','board-photo-placeholder'));
   const body=document.createElement('div'); body.className='board-card-body';
@@ -102,7 +113,7 @@ function makeCard(item) {
     const claim=document.createElement('button');claim.type='button';claim.textContent='This is mine →';claim.className='board-claim';
     claim.addEventListener('click',()=>{void openClaim(item);});
     footer.append(claim);
-  }
+  } else if (item.report_type==='found') footer.append(makeText('span','Claimed','board-claim-state'));
   body.append(top,title,category,tags,meta,footer);card.append(media,body);
   return card;
 }
@@ -153,7 +164,8 @@ document.querySelector('#clear-filters').addEventListener('click',()=>{
   render();
 });
 document.querySelector('#refresh-board').addEventListener('click',loadReports);
-document.querySelector('#claim-close').addEventListener('click',()=>claimDialog.close());
+document.querySelector('#claim-close').addEventListener('click',()=>{claimDialog.close();claimItem=null;});
+claimDialog.addEventListener('close',()=>{claimItem=null;});
 claimForm.addEventListener('submit',async event=>{
   event.preventDefault();
   if (!claimItem || !claimForm.reportValidity()) return;

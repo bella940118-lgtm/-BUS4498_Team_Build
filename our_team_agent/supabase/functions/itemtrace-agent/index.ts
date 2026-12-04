@@ -5,7 +5,7 @@ import { assessAmbiguousDescriptions } from './ambiguity.mjs';
 import { analyzePhoto, parseUserTags } from './photo-tags.mjs';
 import { publicBoardItem } from './public-board.mjs';
 import { loadDeskInfo } from './desk-info.mjs';
-import { approvedMatchEmail, approvedFinderEmail, foundCandidateEmail, thankYouEmail, safeItemName, sendRecordedEmail } from './email.mjs';
+import { approvedMatchEmail, approvedFinderEmail, claimConfirmationEmail, foundCandidateEmail, thankYouEmail, safeItemName, sendRecordedEmail } from './email.mjs';
 import { correctionReport, isActiveClarification, latestActiveClarificationCases, permittedCorrectionFields } from './clarification.mjs';
 
 // Deploy with the bundled T4 skill and scoring modules; the Dashboard editor omits static files.
@@ -150,9 +150,7 @@ async function notifyPublicClaim(db: ReturnType<typeof createClient>,claimId:str
     .select('id,report_id,item_type,claimant_email,email_status').eq('id',claimId).single();
   if (error || !claim) throw new Error('Claim confirmation unavailable');
   const desk=await loadDeskInfo(db);
-  const name=safeItemName(claim.item_type);
-  const mail={subject:`ItemTrace: claim confirmation for ${name}`,
-    text:`Your claim request for ${name} was saved. Please bring your student ID or government ID to the Lost and Found desk. Staff will verify ownership in person.\n\nLocation: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nThe other reporter's contact details remain private.`};
+  const mail=claimConfirmationEmail(claim.item_type,claim.report_id,desk);
   const delivery=await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`claim-confirmation:${claimId}`,
     kind:'claim_confirmation',reportId:claim.report_id,to:claim.claimant_email,...mail});
   if (delivery.status==='sent' && claim.email_status!=='sent') {
@@ -471,10 +469,14 @@ Deno.serve(async (request) => {
       const {data:claims,error:claimError}=ids.length?await db.from('itemtrace_claims')
         .select('report_id,recipient_report_id,claimed_by,claimed_at').in('report_id',ids):{data:[],error:null};
       if (claimError) throw new Error('Claim history unavailable');
+      const {data:publicClaims,error:publicClaimError}=ids.length?await db.from('itemtrace_public_claim_requests')
+        .select('report_id,requested_at,email_status').in('report_id',ids):{data:[],error:null};
+      if (publicClaimError) throw new Error('Public claim history unavailable');
       const {data:audit,error:auditError}=ids.length?await db.from('itemtrace_report_audit')
         .select('id,report_id,event_type,actor_role,from_status,to_status,reason,created_at').in('report_id',ids).order('id',{ascending:true}):{data:[],error:null};
       if (auditError) throw new Error('Report audit unavailable');
       const claimByReport=Object.fromEntries((claims||[]).map(claim=>[claim.report_id,claim]));
+      const publicClaimByReport=Object.fromEntries((publicClaims||[]).map(claim=>[claim.report_id,claim]));
       const byReport: Record<string,unknown[]> = {};
       for (const entry of history || []) (byReport[entry.report_id] ||= []).push(entry);
       const auditByReport: Record<string,unknown[]> = {};
@@ -482,7 +484,8 @@ Deno.serve(async (request) => {
       const items = (reports || []).map(r => ({ report_id:r.id,report_type:r.report_type,item_type:r.item_type,
         description:r.description,location:r.location,occurred_on:r.occurred_on,validation_status:r.validation_status,
         validation_errors:r.validation_errors,status:r.status,category:r.category,photo_url:r.photo_url,tags:r.tags,
-        candidate_count:Number(r.retrieval?.result_count || 0),created_at:r.created_at,status_history:byReport[r.id] || [],audit:auditByReport[r.id] || [],claim:claimByReport[r.id]||null }));
+        candidate_count:Number(r.retrieval?.result_count || 0),created_at:r.created_at,status_history:byReport[r.id] || [],audit:auditByReport[r.id] || [],
+        claim:claimByReport[r.id]||null,public_claim:publicClaimByReport[r.id]||null }));
       return answer(200,{ok:true,status:'ready',items,total:count || 0,next_offset:offset+items.length<(count || 0) ? offset+items.length : null,
         dry_run:false,ms:Math.round(performance.now()-started),usage});
     }
