@@ -71,9 +71,9 @@ test('home categories and claim action lead to the public board and sign-in', as
 });
 
 test('Other stays in the category filter without reports and filters real reports', () => {
-  assert.deepEqual(boardOptions([],'category'),['other']);
+  assert.deepEqual(boardOptions([],'category'),['bags','electronics','keys','cards','wallets','clothing','other']);
   const rows=[{item_type:'tote/cloth bag',category:'other',location:'Union',report_type:'lost',status:'no_match_found'},
     {item_type:'backpack',category:'bags',location:'Union',report_type:'found',status:'no_match_found'}];
-  assert.deepEqual(boardOptions(rows,'category'),['bags','other']);
+  assert.deepEqual(boardOptions(rows,'category'),['bags','electronics','keys','cards','wallets','clothing','other']);
   assert.deepEqual(filterBoardItems(rows,{category:'other'}).map(row=>row.item_type),['tote/cloth bag']);
 });

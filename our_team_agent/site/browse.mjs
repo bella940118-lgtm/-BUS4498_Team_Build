@@ -1,6 +1,6 @@
 import {ITEMTRACE_SUPABASE_URL,ITEMTRACE_PUBLISHABLE_KEY} from './itemtrace-config.mjs';
 import {displayLocation,displayReportId,displayStatus,statusBadgeClass} from './display.mjs';
-import {boardOptions,canRequestPublicClaim,filterBoardItems} from './browse-data.mjs';
+import {boardOptions,canRequestPublicClaim,categoryCounts,filterBoardItems} from './browse-data.mjs';
 
 const grid=document.querySelector('#item-grid');
 const count=document.querySelector('#result-count');
@@ -69,7 +69,8 @@ function populateOptions() {
   controls.category.length=1;
   controls.location.length=1;
   controls.status.length=1;
-  for (const value of boardOptions(reports,'category')) addOption(controls.category,value,value.charAt(0).toUpperCase()+value.slice(1));
+  const counts=categoryCounts(reports);
+  for (const value of boardOptions(reports,'category')) addOption(controls.category,value,`${value.charAt(0).toUpperCase()+value.slice(1)} (${counts[value]})`);
   for (const value of boardOptions(reports,'location')) addOption(controls.location,value,value);
   for (const value of boardOptions(reports,'status')) addOption(controls.status,value,displayStatus(value));
   controls.category.value=category;

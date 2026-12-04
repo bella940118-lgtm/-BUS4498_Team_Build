@@ -18,6 +18,7 @@ let currentAccountEmail = '';
 let accountVersion = 0;
 
 const details = { needs_review:'A reviewer requested follow-up. Read the request below and send a correction when ready:',
+  suspended:'Report saved. A reviewer will check the item type before it appears or is matched.',
   waiting_paused:'Intake succeeded. No standardization or search runs while paused.',
   waiting_matching:'Validation and standardization finished. Candidate search waits for the matching switch.',
   no_match_found:'No candidate met the matching rules.',

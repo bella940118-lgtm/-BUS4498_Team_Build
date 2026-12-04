@@ -10,6 +10,8 @@ const clarificationQueue = document.querySelector('#clarification-queue');
 const clarificationQueueStatus = document.querySelector('#clarification-queue-status');
 const autoQueue = document.querySelector('#auto-queue');
 const autoQueueStatus = document.querySelector('#auto-queue-status');
+const suspendedQueue = document.querySelector('#suspended-queue');
+const suspendedQueueStatus = document.querySelector('#suspended-queue-status');
 const reportQueue = document.querySelector('#report-queue');
 const reportQueueStatus = document.querySelector('#report-queue-status');
 const loadMoreReports = document.querySelector('#load-more-reports');
@@ -52,10 +54,12 @@ async function refresh() {
   document.querySelector('#candidate-limit').value = current.candidate_limit.number_value;
   document.querySelector('#review-threshold').value = Number(current.review_threshold.decimal_value).toFixed(3);
   document.querySelector('#auto-approve-threshold').value = Number(current.auto_approve_threshold.decimal_value).toFixed(3);
+  document.querySelector('#implausible-items').value = current.implausible_items?.text_value || '';
   document.querySelector('#current-state').textContent = current.paused.enabled ? 'Paused: reports are saved; downstream processing waits.' : current.matching_enabled.enabled ? 'Running: standardization and candidate search are enabled.' : 'Standardization runs; candidate search is off.';
   document.querySelector('#controls').hidden = false;
   await refreshAutoQueue();
   await refreshReviewQueue();
+  await refreshSuspendedQueue();
   await refreshClarificationQueue();
   await refreshClaimableCases();
   await refreshPublicClaims();
@@ -152,6 +156,46 @@ async function refreshStats() {
   document.querySelector('#stat-pending').textContent=String(counts.pending);
   document.querySelector('#stat-today').textContent=String(counts.today);
   document.querySelector('#stat-matched').textContent=String(counts.matched);
+}
+
+async function refreshSuspendedQueue() {
+  if (!client || !current) return;
+  suspendedQueue.textContent = 'Loading suspended reports…';
+  const response = await callAgent('get_suspended_reports');
+  const reports = response.reports || [];
+  suspendedQueue.replaceChildren();
+  if (!reports.length) { suspendedQueue.textContent = 'No reports are suspended.'; return; }
+  for (const item of reports) {
+    const card = document.createElement('article');
+    card.className = 'queue-card space-y-3';
+    const title = document.createElement('h3');
+    title.textContent = `${item.item_type || 'Item'} · ${displayReportId(item.id)}`;
+    const detail = document.createElement('p');
+    detail.textContent = `${item.report_type || 'Report'} · ${item.description || 'No description'} · ${displayLocation(item.location,item.location_details) || 'Location unknown'} · ${item.occurred_on || 'Date unknown'}`;
+    const reason = document.createElement('p');
+    reason.className = 'font-semibold text-rose-800';
+    reason.textContent = item.suspension_reason;
+    const actions = document.createElement('div');
+    actions.className = 'flex flex-wrap gap-3';
+    const restore = document.createElement('button');
+    restore.type = 'button'; restore.className = 'secondary-button'; restore.textContent = 'Restore';
+    const remove = document.createElement('button');
+    remove.type = 'button'; remove.className = 'secondary-button'; remove.textContent = 'Delete permanently';
+    restore.addEventListener('click', async () => {
+      restore.disabled = true; remove.disabled = true;
+      try { await callAgent('restore_suspended_report',{report_id:item.id}); suspendedQueueStatus.textContent = `Restored ${displayReportId(item.id)}.`; await refreshSuspendedQueue(); await refreshReportQueue(); }
+      catch (error) { suspendedQueueStatus.textContent = `Could not restore ${displayReportId(item.id)}: ${error.message}`; restore.disabled = false; remove.disabled = false; }
+    });
+    remove.addEventListener('click', async () => {
+      if (!window.confirm(`Permanently delete ${displayReportId(item.id)} and its history?`)) return;
+      restore.disabled = true; remove.disabled = true;
+      try { const result = await callAgent('delete_suspended_report',{report_id:item.id}); suspendedQueueStatus.textContent = `Deleted ${displayReportId(item.id)}.${result.photo_cleanup === 'failed' ? ' Photo cleanup needs administrator follow-up.' : ''}`; await refreshSuspendedQueue(); await refreshReportQueue(); }
+      catch (error) { suspendedQueueStatus.textContent = `Could not delete ${displayReportId(item.id)}: ${error.message}`; restore.disabled = false; remove.disabled = false; }
+    });
+    actions.append(restore,remove);
+    card.append(title,detail,reason,actions);
+    suspendedQueue.append(card);
+  }
 }
 
 async function refreshReportQueue(reset = true) {
@@ -448,6 +492,7 @@ document.querySelector('#save-setting').addEventListener('click', async () => {
   const limit = Number(document.querySelector('#candidate-limit').value);
   const threshold = Number(document.querySelector('#review-threshold').value);
   const autoThreshold = Number(document.querySelector('#auto-approve-threshold').value);
+  const implausibleItems = document.querySelector('#implausible-items').value.trim();
   const reason = document.querySelector('#reason').value.trim();
   if (!reason) { saveStatus.textContent = 'Enter a reason first.'; return; }
   let change;
@@ -456,10 +501,11 @@ document.querySelector('#save-setting').addEventListener('click', async () => {
   else if (limit !== current.candidate_limit.number_value) change = { key:'candidate_limit', number_value:limit };
   else if (threshold !== Number(current.review_threshold.decimal_value)) change = { key:'review_threshold', decimal_value:threshold };
   else if (autoThreshold !== Number(current.auto_approve_threshold.decimal_value)) change = { key:'auto_approve_threshold', decimal_value:autoThreshold };
+  else if (implausibleItems !== (current.implausible_items?.text_value || '')) change = { key:'implausible_items', items:implausibleItems };
   else { saveStatus.textContent = 'No setting changed.'; return; }
   try {
-    const result = await callAgent('change_setting', { ...change, reason });
-    saveStatus.textContent = `Saved ${change.key.replaceAll('_',' ')}. Processed ${result.processed_pending || 0} waiting reports; ${result.pending_remaining || 0} remain.`;
+    const result = await callAgent(change.key === 'implausible_items' ? 'change_implausible_items' : 'change_setting', { ...change, reason });
+    saveStatus.textContent = change.key === 'implausible_items' ? 'Saved implausible item types.' : `Saved ${change.key.replaceAll('_',' ')}. Processed ${result.processed_pending || 0} waiting reports; ${result.pending_remaining || 0} remain.`;
     document.querySelector('#reason').value = '';
     await refresh();
   } catch (error) { saveStatus.textContent = `Could not save: ${error.message}`; await refresh(); }
@@ -483,6 +529,7 @@ document.querySelector('#sign-out').addEventListener('click', async () => {
   document.querySelector('#quick-nav-pending').hidden = true;
   clarificationQueue.textContent = 'Sign in to load clarification requests.';
   autoQueue.textContent = 'Sign in to load agent decisions.';
+  suspendedQueue.textContent = 'Sign in to load suspended reports.';
   claimQueue.textContent = 'Sign in to load approved cases.';
   emailQueue.textContent = 'Sign in to load pending email.';
   reportQueue.textContent = 'Sign in to load reports.';
@@ -495,6 +542,10 @@ document.querySelector('#sign-out').addEventListener('click', async () => {
 document.querySelector('#refresh-review-queue').addEventListener('click', async () => {
   try { await refreshReviewQueue(); await refreshStats(); reviewQueueStatus.textContent = 'Queue refreshed.'; }
   catch (error) { reviewQueueStatus.textContent = `Could not load queue: ${error.message}`; }
+});
+document.querySelector('#refresh-suspended-queue').addEventListener('click', async () => {
+  try { await refreshSuspendedQueue(); suspendedQueueStatus.textContent = 'Suspended reports refreshed.'; }
+  catch (error) { suspendedQueueStatus.textContent = `Could not load suspended reports: ${error.message}`; }
 });
 document.querySelector('#refresh-clarification-queue').addEventListener('click', async () => {
   try { await refreshClarificationQueue(); clarificationQueueStatus.textContent = 'Clarification queue refreshed.'; }

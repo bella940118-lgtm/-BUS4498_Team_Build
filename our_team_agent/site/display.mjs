@@ -1,6 +1,7 @@
 export const statusLabels = {
   validated:'Validated',
   needs_review:'Waiting for review',
+  suspended:'Suspended · awaiting reviewer cleanup',
   waiting_paused:'Saved · processing paused',
   waiting_matching:'Waiting for matching',
   no_match_found:'No Match Found',

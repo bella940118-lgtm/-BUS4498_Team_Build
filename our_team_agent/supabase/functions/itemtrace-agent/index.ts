@@ -7,13 +7,15 @@ import { publicBoardItem } from './public-board.mjs';
 import { loadDeskInfo } from './desk-info.mjs';
 import { approvedMatchEmail, approvedFinderEmail, claimConfirmationEmail, foundCandidateEmail, thankYouEmail, safeItemName, sendRecordedEmail } from './email.mjs';
 import { correctionReport, isActiveClarification, latestActiveClarificationCases, permittedCorrectionFields } from './clarification.mjs';
+import { DEFAULT_IMPLAUSIBLE_ITEMS, implausibleItemReason, parseImplausibleItems } from './implausible-items.mjs';
+import { classifyCategory } from './category.mjs';
 
 // Deploy with the bundled T4 skill and scoring modules; the Dashboard editor omits static files.
 function validateReport(input: Record<string, unknown> | undefined) {
   const clean = (value: unknown) => typeof value === 'string' ? value.trim() : '';
   const report = {
     report_type: clean(input?.report_type).toLowerCase(), item_type: clean(input?.item_type),
-    category: clean(input?.category).toLowerCase(),
+    category: clean(input?.category).toLowerCase(), suspension_reason:'',
     description: clean(input?.description), location: clean(input?.location),
     location_details: clean(input?.location_details),
     occurred_on: clean(input?.occurred_on), occurred_at: clean(input?.occurred_at),
@@ -51,7 +53,6 @@ function secretKey(): string | undefined {
   return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 }
 
-const aliases: Record<string,string> = { bag:'bags', backpack:'bags', purse:'bags', handbag:'bags', phone:'electronics', 'cell phone':'electronics', laptop:'electronics', tablet:'electronics', key:'keys', keys:'keys', wallet:'wallets', 'id card':'cards', 'student id':'cards', jacket:'clothing', coat:'clothing', sweater:'clothing' };
 const colourNames: Record<string,string> = { gray:'grey', grey:'grey', red:'red', orange:'orange', yellow:'yellow', green:'green', blue:'blue', purple:'purple', pink:'pink', brown:'brown', black:'black', white:'white', silver:'silver', gold:'gold' };
 
 function uuid(value: unknown) {
@@ -78,14 +79,14 @@ async function clarificationForReport(db: ReturnType<typeof createClient>, repor
       note:correction.student_note, submitted_at:correction.created_at } : null };
 }
 function standardize(report: Record<string,string>) {
-  const type = report.item_type.trim().toLowerCase().replace(/\s+/g,' ');
   const description = report.description.trim().replace(/\s+/g,' ');
   const words = description.toLowerCase().match(/[a-z]+/g) || [];
   const colours = [...new Set(words.map(x => colourNames[x]).filter(Boolean))];
-  return { original:report, report_type:report.report_type, category:report.category || aliases[type] || type,
+  const category = classifyCategory(report);
+  return { original:report, report_type:report.report_type, category,
     normalized_description:description, location:report.location.trim().replace(/\s+/g,' '),
     occurred_on:report.occurred_on, occurred_at:report.occurred_at, colours,
-    uncertainty:{ category_unmapped:!report.category && !aliases[type], colour_not_stated:colours.length===0 } };
+    uncertainty:{ category_unmapped:category==='other', colour_not_stated:colours.length===0 } };
 }
 
 async function signedInUser(request: Request, body: Record<string,unknown>, projectUrl: string) {
@@ -96,9 +97,9 @@ async function signedInUser(request: Request, body: Record<string,unknown>, proj
 }
 
 async function loadSettings(db: ReturnType<typeof createClient>) {
-  const { data, error } = await db.from('itemtrace_settings').select('key,enabled,number_value,decimal_value,reason,changed_at').in('key',['paused','matching_enabled','candidate_limit','review_threshold','auto_approve_threshold']);
+  const { data, error } = await db.from('itemtrace_settings').select('key,enabled,number_value,decimal_value,text_value,reason,changed_at').in('key',['paused','matching_enabled','candidate_limit','review_threshold','auto_approve_threshold','implausible_items']);
   if (error || !data) throw new Error('ItemTrace settings unavailable');
-  const settings=Object.fromEntries(data.map(row => [row.key, row])) as Record<string, { enabled:boolean|null; number_value:number|null; decimal_value:number|null; reason:string; changed_at:string }>;
+  const settings=Object.fromEntries(data.map(row => [row.key, row])) as Record<string, { enabled:boolean|null; number_value:number|null; decimal_value:number|null; text_value:string|null; reason:string; changed_at:string }>;
   if (!settings.paused || !settings.matching_enabled || !settings.candidate_limit) throw new Error('ItemTrace core settings unavailable');
   for (const [key,defaultValue,minimum] of [['review_threshold',0.3,0.3],['auto_approve_threshold',0.85,0.7]] as const) {
     const value=Number(settings[key]?.decimal_value);
@@ -106,6 +107,8 @@ async function loadSettings(db: ReturnType<typeof createClient>) {
       settings[key]={...(settings[key]||{enabled:null,number_value:null,reason:'Default numeric setting',changed_at:''}),key,decimal_value:defaultValue};
     else settings[key]={...settings[key],decimal_value:Number(value.toFixed(3))};
   }
+  if (!settings.implausible_items?.text_value) settings.implausible_items={key:'implausible_items',enabled:null,number_value:null,
+    decimal_value:null,text_value:DEFAULT_IMPLAUSIBLE_ITEMS.join(', '),reason:'Default moderation list',changed_at:''};
   return settings;
 }
 
@@ -233,7 +236,7 @@ async function processReport(db: ReturnType<typeof createClient>, reportId: stri
   const { data:report, error:readError } = await db.from('itemtrace_reports')
     .select('id,report_type,item_type,description,location,occurred_on,occurred_at,contact_method,contact_value,validation_status,status,created_at,photo_url,tags,photo_tagged_at,category')
     .eq('id',reportId).single();
-  if (readError || !report || report.validation_status !== 'valid') throw new Error('Valid report unavailable');
+  if (readError || !report || report.validation_status !== 'valid' || report.status==='suspended') throw new Error('Valid report unavailable');
   const settings = await loadSettings(db);
   if (settings.paused.enabled) {
     const { data, error } = await db.rpc('itemtrace_apply_processing',{p_report_id:reportId,p_standardized:null,p_retrieval:null,p_status:'waiting_paused',p_error:null});
@@ -261,6 +264,7 @@ async function processReport(db: ReturnType<typeof createClient>, reportId: stri
     }
   }
   if (report.tags?.length) standardized.tags=report.tags;
+  standardized.category=classifyCategory(report);
   let retrieval = null;
   let status = 'waiting_matching';
   if (settings.matching_enabled.enabled) {
@@ -371,7 +375,7 @@ Deno.serve(async (request) => {
       const db=createClient(projectUrl,key,{auth:{persistSession:false}});
       const {data:rows,error,count}=await db.from('itemtrace_reports')
         .select('id,report_type,item_type,category,tags,location,location_details,occurred_on,occurred_at,status,created_at,photo_url',{count:'exact'})
-        .eq('validation_status','valid').order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+49);
+        .eq('validation_status','valid').neq('status','suspended').order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+49);
       if (error) throw new Error('Public reports unavailable');
       const items=await Promise.all((rows||[]).map(async row=>{
         let signedUrl=null;
@@ -398,6 +402,9 @@ Deno.serve(async (request) => {
         const {data:photo,error:photoError} = await db.storage.from('itemtrace-photos').info(match[1]);
         if (photoError || !photo || Number(photo.size)>5242880) return answer(400,{ok:false,status:'error',reasons:['Uploaded photo is missing or exceeds 5 MB'],dry_run:false,ms:Math.round(performance.now()-started),usage});
       }
+      const intakeSettings=await loadSettings(db);
+      validation!.report.suspension_reason=implausibleItemReason(validation!.report.item_type,
+        parseImplausibleItems(intakeSettings.implausible_items.text_value)) || '';
       const { data, error } = await db.rpc('itemtrace_submit_report', { p_owner_id:user.id, p_client_request_id:body.client_request_id, p_report:validation!.report, p_validation_status:validation!.status, p_validation_errors:validation!.errors });
       if (error) return answer(503, { ok:false, status:'error', reasons:['Could not save report; retry with the same request ID'], dry_run:false, ms:Math.round(performance.now()-started), usage });
       let processing = null;
@@ -457,13 +464,42 @@ Deno.serve(async (request) => {
       const settings = await loadSettings(db);
       return answer(200,{ ok:true, status:'ready', settings, dry_run:false, ms:Math.round(performance.now()-started), usage });
     }
+    if (action === 'get_suspended_reports') {
+      const {data:reports,error}=await db.from('itemtrace_reports')
+        .select('id,report_type,item_type,description,location,location_details,occurred_on,created_at,suspension_reason')
+        .eq('status','suspended').order('created_at',{ascending:true}).limit(100);
+      if (error) throw new Error('Suspended reports unavailable');
+      return answer(200,{ok:true,status:'ready',reports:reports||[]});
+    }
+    if (action === 'restore_suspended_report' || action === 'delete_suspended_report') {
+      if (!uuid(body.report_id)) return answer(400,{ok:false,reasons:['Valid suspended report ID required']});
+      if (action === 'restore_suspended_report') {
+        const {data,error}=await db.rpc('itemtrace_restore_suspended',{p_reviewer:user.id,p_report_id:body.report_id});
+        if (error) return answer(409,{ok:false,reasons:[error.message]});
+        if (data.status==='waiting_paused') {
+          try {const processed=await processReport(db,body.report_id,usage);return answer(200,{ok:true,report_id:body.report_id,status:processed.status});}
+          catch {return answer(503,{ok:false,report_id:body.report_id,reasons:['Report restored; processing needs reviewer follow-up']});}
+        }
+        return answer(200,{ok:true,...data});
+      }
+      const {data,error}=await db.rpc('itemtrace_delete_suspended',{p_reviewer:user.id,p_report_id:body.report_id});
+      if (error) return answer(409,{ok:false,reasons:[error.message]});
+      let photoCleanup='not_needed';
+      if (typeof data.photo_url==='string' && /^itemtrace-photos\/[0-9a-f-]+\/[0-9a-f-]+\.(?:jpg|png)$/.test(data.photo_url)) {
+        try {
+          const {error:photoError}=await db.storage.from('itemtrace-photos').remove([data.photo_url.slice('itemtrace-photos/'.length)]);
+          photoCleanup=photoError?'failed':'removed';
+        } catch { photoCleanup='failed'; }
+      }
+      return answer(200,{ok:true,deleted:true,report_id:body.report_id,photo_cleanup:photoCleanup});
+    }
     if (action === 'get_report_queue') {
       const filter = body.status_filter || 'all';
-      const allowed = ['all','validated','needs_review','waiting_paused','waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification','notified','claimed','claim_pending_pickup'];
+      const allowed = ['all','validated','needs_review','waiting_paused','waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification','notified','claimed','claim_pending_pickup','suspended'];
       if (!allowed.includes(filter)) return answer(400,{ok:false,status:'error',reasons:['Invalid report status filter'],dry_run:false,ms:Math.round(performance.now()-started),usage});
       const offset = Number(body.offset || 0);
       if (!Number.isInteger(offset) || offset<0 || offset>100000) return answer(400,{ok:false,status:'error',reasons:['Invalid report offset'],dry_run:false,ms:Math.round(performance.now()-started),usage});
-      let query = db.from('itemtrace_reports').select('id,report_type,item_type,description,location,location_details,occurred_on,validation_status,validation_errors,status,category,retrieval,created_at,photo_url,tags',{count:'exact'});
+      let query = db.from('itemtrace_reports').select('id,report_type,item_type,description,location,location_details,occurred_on,validation_status,validation_errors,status,suspension_reason,category,retrieval,created_at,photo_url,tags',{count:'exact'});
       if (filter!=='all') query = query.eq('status',filter);
       const {data:reports,error,count} = await query.order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+49);
       if (error) throw new Error('Report queue unavailable');
@@ -488,6 +524,7 @@ Deno.serve(async (request) => {
       for (const entry of audit || []) (auditByReport[entry.report_id] ||= []).push(entry);
       const items = (reports || []).map(r => ({ report_id:r.id,report_type:r.report_type,item_type:r.item_type,
         description:r.description,location:r.location,location_details:r.location_details,occurred_on:r.occurred_on,validation_status:r.validation_status,
+        suspension_reason:r.suspension_reason,
         validation_errors:r.validation_errors,status:r.status,category:r.category,photo_url:r.photo_url,tags:r.tags,
         candidate_count:Number(r.retrieval?.result_count || 0),created_at:r.created_at,status_history:byReport[r.id] || [],audit:auditByReport[r.id] || [],
         claim:claimByReport[r.id]||null,public_claim:publicClaimByReport[r.id]||null }));
@@ -700,6 +737,17 @@ Deno.serve(async (request) => {
         if (claimError) throw new Error('Email accepted, but claim receipt was not saved');
       }
       return answer(200,{ok:true,email_status:delivery.status,email_error:delivery.error||null});
+    }
+    if (action === 'change_implausible_items') {
+      if (typeof body.items!=='string' || typeof body.reason!=='string' || !body.reason.trim())
+        return answer(400,{ok:false,reasons:['Item list and reason required']});
+      let items;
+      try {items=parseImplausibleItems(body.items).join(', ');}
+      catch(error) {return answer(400,{ok:false,reasons:[error instanceof Error?error.message:'Invalid item list']});}
+      const {error}=await db.rpc('itemtrace_change_implausible_items',{
+        p_reviewer:user.id,p_items:items,p_reason:body.reason.trim()});
+      if (error) return answer(409,{ok:false,reasons:[error.message]});
+      return answer(200,{ok:true,status:'ready',settings:await loadSettings(db)});
     }
     if (action === 'change_setting') {
       if (!['paused','matching_enabled','candidate_limit','review_threshold','auto_approve_threshold'].includes(body.key) || typeof body.reason !== 'string' || !body.reason.trim()) return answer(400,{ ok:false, status:'error', reasons:['Setting and reason required'], dry_run:false, ms:Math.round(performance.now()-started), usage });

@@ -1,4 +1,4 @@
-const aliases={bag:'bags',backpack:'bags',purse:'bags',handbag:'bags',phone:'electronics','cell phone':'electronics',laptop:'electronics',tablet:'electronics',key:'keys',keys:'keys',wallet:'wallets','id card':'cards','student id':'cards',jacket:'clothing',coat:'clothing',sweater:'clothing'};
+import { classifyCategory } from './category.mjs';
 
 function safeText(value,limit=240) {
   if (typeof value!=='string') return '';
@@ -7,7 +7,7 @@ function safeText(value,limit=240) {
 }
 
 export function publicBoardItem(row,photoSignedUrl=null) {
-  const category=safeText(row.category || aliases[String(row.item_type||'').trim().toLowerCase()] || row.item_type,120);
+  const category=classifyCategory(row);
   const tags=Array.isArray(row.tags) ? row.tags.filter(tag=>tag && ['ai','user'].includes(tag.source))
     .slice(0,30).map(tag=>({source:tag.source,kind:safeText(tag.kind,40),value:safeText(tag.value,80)}))
     .filter(tag=>tag.value && tag.value!=='[private]') : [];
@@ -15,7 +15,7 @@ export function publicBoardItem(row,photoSignedUrl=null) {
     report_id:row.id,
     report_type:row.report_type==='found'?'found':'lost',
     item_type:safeText(row.item_type,120) || 'Item',
-    category:category || 'Other',
+    category,
     tags,
     location:safeText(row.location) || 'Location not provided',
     location_details:safeText(row.location_details),

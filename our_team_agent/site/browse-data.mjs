@@ -13,9 +13,15 @@ export function filterBoardItems(items,filters={}) {
 }
 
 export function boardOptions(items,key) {
+  if (key==='category') return ['bags','electronics','keys','cards','wallets','clothing','other'];
   const values=items.map(item=>item[key]).filter(Boolean);
-  if (key==='category') values.push('other');
   return [...new Set(values)].sort((a,b)=>String(a).localeCompare(String(b)));
+}
+
+export function categoryCounts(items) {
+  return Object.fromEntries(boardOptions(items,'category').map(category=>[
+    category, filterBoardItems(items,{category}).length,
+  ]));
 }
 
 export function canRequestPublicClaim(item) {
