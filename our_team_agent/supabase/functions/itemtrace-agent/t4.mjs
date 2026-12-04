@@ -58,10 +58,18 @@ export async function scoreCandidate(newReport, candidate, modelAssessment = nul
     else unknowns.push('Locations differ; proximity is unverified');
   } else unknowns.push('Location missing');
   if (left.occurred_on && candidate.occurred_on) {
-    if (left.occurred_on === candidate.occurred_on) { score += rules.weights.date; evidence.push(`Same date: ${left.occurred_on}`); }
+    const day = value => /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(`${value}T00:00:00Z`) : NaN;
+    const leftDay = day(left.occurred_on), rightDay = day(candidate.occurred_on);
+    if (!Number.isFinite(leftDay) || !Number.isFinite(rightDay)) unknowns.push('Date unavailable for comparison');
     else if ((candidate.report_type === 'found' && candidate.occurred_on < left.occurred_on)
       || (left.report_type === 'found' && left.occurred_on < candidate.occurred_on)) contradictions.push('Found date precedes lost date');
-    else unknowns.push('Dates differ; timing needs review');
+    else {
+      const gap = Math.abs(leftDay - rightDay) / 86400000;
+      if (gap <= rules.date_proximity.window_days) {
+        score += rules.weights.date * (1 - (1 - rules.date_proximity.minimum_credit_fraction) * gap / rules.date_proximity.window_days);
+        evidence.push(gap === 0 ? `Same date: ${left.occurred_on}` : `Dates ${gap} day${gap === 1 ? '' : 's'} apart (within ${rules.date_proximity.window_days}-day window)`);
+      } else unknowns.push(`Dates differ by ${gap} days; timing needs review`);
+    }
   } else unknowns.push('Date missing');
   const hasDescription = evidence.some(x => x.startsWith('Shared description:') || x.startsWith('Model-checked wording:') || x.startsWith('Matched tag color:') || x.startsWith('Matched tag feature:'));
   return { report_id:candidate.report_id, score:Number(Math.min(1,score).toFixed(3)), plausible:left.category===candidate.category && hasDescription && contradictions.length===0,
@@ -88,6 +96,6 @@ export async function analyzeCandidates(record, threshold, assessAmbiguous = nul
   scores.sort((a,b) => Number(b.plausible)-Number(a.plausible) || b.score-a.score || b.evidence.length-a.evidence.length || a.report_id.localeCompare(b.report_id));
   const top = scores.find(x => x.plausible && x.score>=threshold) || null;
   return { scores, top_candidate_id:top?.report_id || null,
-    rule_version:scores.find(x=>x.rule_version==='g4-1')?.rule_version || scores[0]?.rule_version || null,
+    rule_version:scores.find(x=>x.rule_version===JSON.parse(rulesText).version)?.rule_version || scores[0]?.rule_version || null,
     status:top ? 'awaiting_review' : 'no_match_found', model_used:ambiguous.length>0 };
 }

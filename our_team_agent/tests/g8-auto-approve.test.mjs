@@ -3,12 +3,48 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {autoApprovalAssessment,applyAutoApproval} from '../supabase/functions/itemtrace-agent/auto-approve.mjs';
 import {approvedMatchEmail,approvedFinderEmail} from '../supabase/functions/itemtrace-agent/email.mjs';
+import {scoreCandidate} from '../supabase/functions/itemtrace-agent/t4.mjs';
 
 const lost={standardized:{report_type:'lost',category:'bags',original:{item_type:'blue canvas backpack'},
   normalized_description:'Blue canvas backpack with red zipper',colours:['blue'],location:'Student Union',occurred_on:'2026-12-01',tags:[]}};
 const found={report_type:'found',category:'bags',item_type:'blue canvas backpack',
   description:'Blue canvas backpack with red zipper',colours:['blue'],location:' student  union ',occurred_on:'2026-12-04',tags:[]};
 const score={score:0.95,plausible:true,model_assessment:null};
+
+test('one-day Other tote pair keeps date credit and is agent-approved with notification',async()=>{
+  const toteLost={standardized:{report_type:'lost',category:'other',original:{item_type:'blue canvas tote bag'},
+    normalized_description:'Blue canvas tote bag with yellow sun patch',colours:['blue'],location:'Kennedy Library',occurred_on:'2026-12-02',tags:[]}};
+  const toteFound={report_id:'tote-found',report_type:'found',category:'other',item_type:'blue canvas tote bag',
+    description:'Blue canvas tote bag with yellow sun patch',colours:['blue'],location:'Kennedy Library',occurred_on:'2026-12-03',tags:[]};
+  const scored=await scoreCandidate(toteLost,toteFound);
+  assert.equal(scored.score,0.997);
+  assert.equal(scored.plausible,true);
+  assert.ok(scored.evidence.some(item=>item.includes('Dates 1 day apart')));
+  assert.ok(!scored.unknowns.some(item=>item.includes('timing needs review')));
+  const calls=[];
+  const result=await applyAutoApproval({report:toteLost,candidate:toteFound,score:scored,threshold:0.85,
+    recordReasons:async reasons=>calls.push(['reasons',reasons]),
+    approve:async conditions=>{calls.push(['approve',conditions]);return {case_id:'tote-case'};},
+    notify:async()=>{calls.push(['notify']);return {status:'sent'};}});
+  assert.equal(result.status,'notified');
+  assert.equal(result.assessment.conditions.days_apart,1);
+  assert.deepEqual(calls.map(call=>call[0]),['reasons','approve','notify']);
+
+  const lateFound={...toteFound,occurred_on:'2026-12-11'};
+  const lateScore=await scoreCandidate(toteLost,lateFound);
+  assert.equal(lateScore.score,0.8);
+  assert.ok(lateScore.unknowns.some(item=>item.includes('timing needs review')));
+  const late=await applyAutoApproval({report:toteLost,candidate:lateFound,score:lateScore,threshold:0.85,
+    recordReasons:async()=>{},approve:async()=>{throw new Error('must not approve');},
+    notify:async()=>{throw new Error('must not notify');}});
+  assert.equal(late.status,'awaiting_review');
+  assert.ok(late.assessment.reasons.includes('Found 9 days after the loss'));
+
+  const elsewhere={...toteFound,location:'Student Union'};
+  const elsewhereScore=await scoreCandidate(toteLost,elsewhere);
+  assert.equal(autoApprovalAssessment(toteLost,elsewhere,elsewhereScore,0.85).approved,false);
+  assert.ok(autoApprovalAssessment(toteLost,elsewhere,elsewhereScore,0.85).reasons.includes('Location differs'));
+});
 
 test('clear same-location pair within seven days qualifies for agent approval',()=>{
   const result=autoApprovalAssessment(lost,found,score,0.85);
