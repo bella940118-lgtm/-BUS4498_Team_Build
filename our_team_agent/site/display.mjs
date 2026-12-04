@@ -7,6 +7,7 @@ export const statusLabels = {
   awaiting_analysis:'Analyzing candidates',
   awaiting_review:'Waiting for match review',
   awaiting_notification:'Approved · email notification pending',
+  notified:'Approved · pickup email sent',
   claimed:'Claimed',
   claim_pending_pickup:'Claimed by someone · awaiting pickup',
 };
@@ -31,6 +32,6 @@ export function countReportStats(reports, now=new Date()) {
   return {
     pending:reports.filter(item=>['needs_review','awaiting_review'].includes(item.status)).length,
     today:reports.filter(item=>item.created_at && new Date(item.created_at).toDateString()===today).length,
-    matched:reports.filter(item=>['awaiting_review','awaiting_notification','claimed'].includes(item.status)).length,
+    matched:reports.filter(item=>['awaiting_review','awaiting_notification','notified','claimed'].includes(item.status)).length,
   };
 }

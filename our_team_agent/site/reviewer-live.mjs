@@ -10,6 +10,8 @@ const reportQueueStatus = document.querySelector('#report-queue-status');
 const loadMoreReports = document.querySelector('#load-more-reports');
 const claimQueue = document.querySelector('#claim-queue');
 const claimQueueStatus = document.querySelector('#claim-queue-status');
+const emailQueue = document.querySelector('#email-queue');
+const emailQueueStatus = document.querySelector('#email-queue-status');
 let nextReportOffset = null;
 let client = null;
 let current = null;
@@ -44,6 +46,7 @@ async function refresh() {
   document.querySelector('#current-state').textContent = current.paused.enabled ? 'Paused: reports are saved; downstream processing waits.' : current.matching_enabled.enabled ? 'Running: standardization and candidate search are enabled.' : 'Standardization runs; candidate search is off.';
   await refreshReviewQueue();
   await refreshClaimableCases();
+  await refreshEmailQueue();
   await refreshReportQueue();
 }
 
@@ -205,7 +208,8 @@ async function refreshReviewQueue() {
     recipientLabel.textContent = 'Notification recipient if approved';
     const recipient = document.createElement('select');
     recipient.className = 'field-control';
-    for (const [value,label] of [['','Choose a report'],[item.report_id,`New report ${displayReportId(item.report_id)}`],[item.candidate_id,`Candidate report ${displayReportId(item.candidate_id)}`]]) {
+    const lostReport=item.report?.report_type==='lost'?item.report:item.candidate;
+    for (const [value,label] of [['','Choose a report'],[lostReport.id,`Lost report ${displayReportId(lostReport.id)}`]]) {
       const option = document.createElement('option'); option.value = value; option.textContent = label; recipient.append(option);
     }
     recipientLabel.append(recipient);
@@ -223,9 +227,10 @@ async function refreshReviewQueue() {
         for (const control of actions.querySelectorAll('button')) control.disabled = true;
         try {
           const result = await callAgent('record_match_decision',{case_id:item.id,decision,reason:reason.value.trim(),recipient_report_id:decision==='approved' ? recipient.value : null});
-          reviewQueueStatus.textContent = `Decision recorded: ${displayStatus(result.status)}.`;
+          reviewQueueStatus.textContent = `Decision recorded: ${displayStatus(result.status)}.${result.email_status ? ` Email ${result.email_status}.` : ''}`;
           await refreshReviewQueue();
           await refreshClaimableCases();
+          await refreshEmailQueue();
           await refreshReportQueue();
         } catch (error) { message.textContent = `Could not record decision: ${error.message}`; for (const control of actions.querySelectorAll('button')) control.disabled = false; }
       });
@@ -250,17 +255,41 @@ async function refreshClaimableCases() {
     const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.className='mt-1';
     const confirmation=document.createElement('span');confirmation.textContent='I checked the claimant’s student ID or government ID in person. Do not enter or upload ID details.';
     checkboxLabel.append(checkbox,confirmation);
+    const thanksLabel=document.createElement('label');thanksLabel.className='field-label';thanksLabel.textContent='Optional thank-you from the owner to the finder';
+    const thanks=document.createElement('textarea');thanks.className='field-control';thanks.rows=2;thanks.maxLength=500;
+    thanks.placeholder='Enter only the owner’s message, with no names, email addresses, or phone numbers.';thanksLabel.append(thanks);
     const button=document.createElement('button');button.type='button';button.className='primary-button';button.textContent='Mark claimed';
     const message=document.createElement('p');message.setAttribute('role','status');
     button.addEventListener('click',async()=>{
       if (!checkbox.checked) {message.textContent='Confirm the in-person ID check first.';return;}
       button.disabled=true;
-      try {const result=await callAgent('mark_claimed',{case_id:item.id,identity_checked_in_person:true});
-        claimQueueStatus.textContent=`Claimed at ${new Date(result.claimed_at).toLocaleString()}.`;
-        await refreshClaimableCases();await refreshReportQueue();
+      try {const result=await callAgent('mark_claimed',{case_id:item.id,identity_checked_in_person:true,thank_you_message:thanks.value.trim()});
+        claimQueueStatus.textContent=`Claimed at ${new Date(result.claimed_at).toLocaleString()}.${result.thank_you_email_status ? ` Thank-you email ${result.thank_you_email_status}.` : ''}`;
+        await refreshClaimableCases();await refreshReportQueue();await refreshEmailQueue();
       } catch(error) {message.textContent=`Could not mark claimed: ${error.message}`;button.disabled=false;}
     });
-    card.append(heading,recipient,checkboxLabel,button,message);claimQueue.append(card);
+    card.append(heading,recipient,checkboxLabel,thanksLabel,button,message);claimQueue.append(card);
+  }
+}
+
+async function refreshEmailQueue() {
+  if (!client || !current) return;
+  emailQueue.textContent='Loading pending email…';
+  const response=await callAgent('get_email_queue');
+  emailQueue.replaceChildren();
+  if (!response.messages.length) {emailQueue.textContent='No email is waiting to be sent.';return;}
+  for (const item of response.messages) {
+    const card=document.createElement('article');card.className='queue-card space-y-3';
+    const heading=document.createElement('h3');heading.textContent=item.subject;
+    const status=document.createElement('p');status.textContent=`${item.kind.replaceAll('_',' ')} · ${item.last_attempt_status || 'not attempted'} · ${item.attempt_count} attempt(s)`;
+    const error=document.createElement('p');error.textContent=item.last_error || '';
+    const button=document.createElement('button');button.type='button';button.className='secondary-button';button.textContent='Retry email';
+    button.addEventListener('click',async()=>{
+      button.disabled=true;
+      try {const result=await callAgent('retry_email',{email_id:item.id});emailQueueStatus.textContent=`Email ${result.email_status}.${result.email_error ? ` ${result.email_error}` : ''}`;await refreshEmailQueue();await refreshClaimableCases();await refreshReportQueue();}
+      catch(failure) {emailQueueStatus.textContent=`Could not retry: ${failure.message}`;button.disabled=false;}
+    });
+    card.append(heading,status,error,button);emailQueue.append(card);
   }
 }
 
@@ -313,6 +342,7 @@ document.querySelector('#sign-out').addEventListener('click', async () => {
   loginStatus.textContent = 'Signed out.';
   reviewQueue.textContent = 'Sign in to load the queue.';
   claimQueue.textContent = 'Sign in to load approved cases.';
+  emailQueue.textContent = 'Sign in to load pending email.';
   reportQueue.textContent = 'Sign in to load reports.';
   reportQueueStatus.textContent = '';
   loadMoreReports.hidden = true;
@@ -326,6 +356,18 @@ document.querySelector('#refresh-review-queue').addEventListener('click', async 
 document.querySelector('#refresh-claim-queue').addEventListener('click',async()=>{
   try {await refreshClaimableCases();await refreshStats();claimQueueStatus.textContent='Approved cases refreshed.';}
   catch(error){claimQueueStatus.textContent=`Could not load approved cases: ${error.message}`;}
+});
+document.querySelector('#refresh-email-queue').addEventListener('click',async()=>{
+  try {await refreshEmailQueue();emailQueueStatus.textContent='Email queue refreshed.';}
+  catch(error) {emailQueueStatus.textContent=`Could not load email queue: ${error.message}`;}
+});
+document.querySelector('#send-approved-notices').addEventListener('click',async event=>{
+  event.currentTarget.disabled=true;
+  try {const result=await callAgent('send_pending_approved');
+    emailQueueStatus.textContent=`Approved notices: ${result.sent} sent, ${result.pending} still pending.`;
+    await refreshEmailQueue();await refreshClaimableCases();await refreshReportQueue();
+  } catch(error) {emailQueueStatus.textContent=`Could not send approved notices: ${error.message}`;}
+  finally {event.currentTarget.disabled=false;}
 });
 
 document.querySelector('#refresh-report-queue').addEventListener('click', async () => {

@@ -1,0 +1,56 @@
+export const PUBLIC_BOARD_URL='https://bella940118-lgtm.github.io/-BUS4498_Team_Build/browse.html';
+
+export function safeItemName(value) {
+  return String(value || 'item').replace(/[\r\n\t]+/g,' ')
+    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g,'[contact removed]')
+    .replace(/(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g,'[contact removed]')
+    .trim().slice(0,120) || 'item';
+}
+
+export function approvedMatchEmail(item,desk) {
+  const name=safeItemName(item);
+  return {subject:`ItemTrace: possible match for ${name}`,
+    text:`A reviewer approved a possible match for your ${name}. Please bring your student ID or government ID to the Lost and Found desk to claim the item. Staff will verify ownership in person.\n\nLocation: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nA match is not proof of ownership. The other reporter's contact details remain private.`};
+}
+
+export function foundCandidateEmail(item) {
+  const name=safeItemName(item);
+  return {subject:`ItemTrace: a possible found item for ${name}`,
+    text:`A newly reported found item may be similar to your lost ${name}. A reviewer has not approved a match. Browse the public item list for details: ${PUBLIC_BOARD_URL}\n\nThe other reporter's contact details remain private.`};
+}
+
+export function thankYouEmail(item,message) {
+  const name=safeItemName(item);
+  return {subject:`ItemTrace: a thank-you for finding ${name}`,
+    text:`The owner of the ${name} left this message after pickup:\n\n${message}\n\nThank you for helping return a lost item. Contact details remain private.`};
+}
+
+export async function sendRecordedEmail({db,apiKey,eventKey,kind,reportId=null,to,subject,text,fetcher=fetch}) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(to || '')) || !eventKey || !subject || !text) throw new Error('Valid email delivery fields required');
+  const row={event_key:eventKey,kind,report_id:reportId,recipient_email:to.toLowerCase(),subject,body_text:text};
+  const {error:insertError}=await db.from('itemtrace_email_deliveries').upsert(row,{onConflict:'event_key',ignoreDuplicates:true});
+  if (insertError) throw new Error('Could not record pending email');
+  const {data:existing,error:readError}=await db.from('itemtrace_email_deliveries').select('*').eq('event_key',eventKey).single();
+  if (readError || !existing) throw new Error('Could not read pending email');
+  if (existing.recipient_email!==row.recipient_email || existing.subject!==subject || existing.body_text!==text || existing.kind!==kind) throw new Error('Email event payload changed');
+  if (existing.delivery_status==='sent') return {status:'sent',provider_id:existing.provider_message_id,already_sent:true};
+  const attemptedAt=new Date().toISOString();
+  let providerId=null,errorText=null;
+  try {
+    if (!apiKey) throw new Error('RESEND_API_KEY is unavailable');
+    const response=await fetcher('https://api.resend.com/emails',{
+      method:'POST',headers:{Authorization:`Bearer ${apiKey}`,'Content-Type':'application/json','Idempotency-Key':eventKey},
+      body:JSON.stringify({from:'ItemTrace <onboarding@resend.dev>',to:[row.recipient_email],subject,text}),
+      signal:AbortSignal.timeout(15000),
+    });
+    const body=await response.json().catch(()=>({}));
+    if (!response.ok || typeof body.id!=='string' || !body.id) throw new Error(`Resend HTTP ${response.status}: ${String(body.message || body.name || 'No receipt').slice(0,240)}`);
+    providerId=body.id;
+  } catch(error) {errorText=String(error instanceof Error?error.message:error).slice(0,500);}
+  const patch=providerId
+    ? {delivery_status:'sent',last_attempt_status:'accepted',last_error:null,attempted_at:attemptedAt,sent_at:attemptedAt,provider_message_id:providerId,attempt_count:Number(existing.attempt_count||0)+1}
+    : {delivery_status:'pending',last_attempt_status:'failed',last_error:errorText,attempted_at:attemptedAt,attempt_count:Number(existing.attempt_count||0)+1};
+  const {error:saveError}=await db.from('itemtrace_email_deliveries').update(patch).eq('event_key',eventKey).eq('delivery_status','pending');
+  if (saveError) throw new Error('Could not save email delivery receipt');
+  return providerId?{status:'sent',provider_id:providerId}:{status:'pending',error:errorText};
+}

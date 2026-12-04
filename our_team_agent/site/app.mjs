@@ -19,7 +19,8 @@ const details = { needs_review:'A reviewer will ask for these corrections before
   no_match_found:'No candidate met the matching rules.',
   awaiting_analysis:'Opposite-type candidates were found. Scoring is in progress.',
   awaiting_review:'The strongest supported candidate is waiting for a signed-in reviewer.',
-  awaiting_notification:'A reviewer approved this match. Notification is a later workflow step.',
+  awaiting_notification:'A reviewer approved this match. The pickup email is waiting to be sent.',
+  notified:'A reviewer approved this match and sent the pickup email.',
   claimed:'Pickup was recorded after an in-person ID check at Lost and Found.' };
 
 function requestId() {

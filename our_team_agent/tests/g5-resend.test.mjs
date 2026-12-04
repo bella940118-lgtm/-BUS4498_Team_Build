@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {approvedMatchEmail,foundCandidateEmail,thankYouEmail,safeItemName,sendRecordedEmail} from '../supabase/functions/itemtrace-agent/email.mjs';
+
+function memoryDb() {
+  let row=null;
+  return {get row(){return row;},from(table){
+    assert.equal(table,'itemtrace_email_deliveries');
+    return {
+      async upsert(value){row ||= {...value,delivery_status:'pending',attempt_count:0};return {error:null};},
+      select(){return {eq(){return {async single(){return {data:row,error:null};}};}};},
+      update(value){return {eq(){return {eq(){row={...row,...value};return Promise.resolve({error:null});}};}};},
+    };
+  }};
+}
+
+const mail={eventKey:'claim-confirmation:123',kind:'claim_confirmation',reportId:null,
+  to:'owner@example.edu',subject:'Claim confirmation',text:'Bring student ID to Building 70.'};
+
+test('Resend receipt is saved before a delivery can be treated as sent',async()=>{
+  const db=memoryDb();let calls=0;
+  const fetcher=async(url,options)=>{
+    calls++;
+    assert.equal(url,'https://api.resend.com/emails');
+    assert.equal(options.headers['Idempotency-Key'],mail.eventKey);
+    const payload=JSON.parse(options.body);
+    assert.equal(payload.from,'ItemTrace <onboarding@resend.dev>');
+    assert.deepEqual(payload.to,['owner@example.edu']);
+    assert.ok(!options.body.includes('finder@example.edu'));
+    return {ok:true,status:200,json:async()=>({id:'email-provider-123'})};
+  };
+  const result=await sendRecordedEmail({db,apiKey:'test-key',...mail,fetcher});
+  assert.equal(result.status,'sent');
+  assert.equal(db.row.delivery_status,'sent');
+  assert.equal(db.row.last_attempt_status,'accepted');
+  assert.equal(db.row.provider_message_id,'email-provider-123');
+  assert.ok(db.row.sent_at);
+  await sendRecordedEmail({db,apiKey:'test-key',...mail,fetcher});
+  assert.equal(calls,1,'retry must not duplicate an accepted email');
+});
+
+test('provider refusal leaves a logged pending email with the reason',async()=>{
+  const db=memoryDb();
+  const result=await sendRecordedEmail({db,apiKey:'test-key',...mail,
+    fetcher:async()=>({ok:false,status:403,json:async()=>({message:'sender domain not verified'})})});
+  assert.equal(result.status,'pending');
+  assert.equal(db.row.delivery_status,'pending');
+  assert.equal(db.row.last_attempt_status,'failed');
+  assert.match(db.row.last_error,/sender domain not verified/);
+  assert.equal(db.row.sent_at,undefined);
+  assert.ok(db.row.attempted_at);
+});
+
+test('missing secret leaves a pending failure and all message templates protect the other party',async()=>{
+  const db=memoryDb();
+  const result=await sendRecordedEmail({db,apiKey:null,...mail,fetcher:()=>{throw new Error('must not call provider');}});
+  assert.equal(result.status,'pending');
+  assert.match(db.row.last_error,/RESEND_API_KEY/);
+  const desk={location:'Building 70',hours:'Monday–Friday',phone:'805-756-5555'};
+  const templates=[approvedMatchEmail('wallet',desk),foundCandidateEmail('wallet'),thankYouEmail('wallet','Thank you!')];
+  assert.ok(templates.every(item=>!item.text.includes('finder@example.edu')&&!item.text.includes('owner@example.edu')));
+  assert.match(templates[0].text,/student ID or government ID/);
+  assert.match(templates[1].text,/reviewer has not approved/);
+  assert.ok(!safeItemName('wallet owner@example.edu 805-756-1234').includes('owner@example.edu'));
+  assert.ok(!safeItemName('wallet owner@example.edu 805-756-1234').includes('805-756-1234'));
+});
+
+test('database keeps private receipts and only sent review mail enables pickup',async()=>{
+  const migration=await readFile(new URL('../supabase/migrations/20261203000700_itemtrace_email.sql',import.meta.url),'utf8');
+  assert.match(migration,/revoke all on public\.itemtrace_email_deliveries from anon,authenticated/);
+  assert.match(migration,/status='notified'/);
+  const edge=await readFile(new URL('../supabase/functions/itemtrace-agent/index.ts',import.meta.url),'utf8');
+  assert.match(edge,/notifyApprovedMatch\(db,body\.case_id\)/);
+  assert.match(edge,/notifyPublicClaim\(db,data\.claim_id\)/);
+  assert.match(edge,/notifyNewFound\(db,reportId/);
+  assert.match(edge,/notifyThankYou\(db,body\.case_id,thanks\)/);
+});

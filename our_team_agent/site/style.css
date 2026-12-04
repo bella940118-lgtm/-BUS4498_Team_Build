@@ -182,6 +182,7 @@ button:disabled{cursor:wait;opacity:.6}
 .site-shell .result-badge.status-waiting-matching,.site-shell .result-badge.status-awaiting-analysis{background:#e1edf3;color:#24516a}
 .site-shell .result-badge.status-no-match-found{background:#e5e9e7;color:#42524a}
 .site-shell .result-badge.status-awaiting-notification{background:#d8efe8;color:#105443}
+.site-shell .result-badge.status-notified{background:#d8efe8;color:#105443}
 .site-shell .result-badge.status-claimed{background:var(--green);color:white}
 .site-shell .result-badge.status-claim-pending-pickup{background:var(--gold);color:#473800}
 .site-shell .result-badge.status-unknown{background:#e5e9e7;color:#42524a}

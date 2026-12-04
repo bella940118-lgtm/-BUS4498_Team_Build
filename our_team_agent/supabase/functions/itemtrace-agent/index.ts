@@ -4,6 +4,7 @@ import { assessAmbiguousDescriptions } from './ambiguity.mjs';
 import { analyzePhoto, parseUserTags } from './photo-tags.mjs';
 import { publicBoardItem } from './public-board.mjs';
 import { loadDeskInfo } from './desk-info.mjs';
+import { approvedMatchEmail, foundCandidateEmail, thankYouEmail, safeItemName, sendRecordedEmail } from './email.mjs';
 
 // Deploy with the bundled T4 skill and scoring modules; the Dashboard editor omits static files.
 function validateReport(input: Record<string, unknown> | undefined) {
@@ -69,6 +70,64 @@ async function loadSettings(db: ReturnType<typeof createClient>) {
   const { data, error } = await db.from('itemtrace_settings').select('key,enabled,number_value,decimal_value,reason,changed_at').in('key',['paused','matching_enabled','candidate_limit','review_threshold']);
   if (error || !data || data.length !== 4) throw new Error('ItemTrace G3 settings unavailable');
   return Object.fromEntries(data.map(row => [row.key, row])) as Record<string, { enabled:boolean|null; number_value:number|null; decimal_value:number|null; reason:string; changed_at:string }>;
+}
+
+async function notifyNewFound(db: ReturnType<typeof createClient>,reportId:string,candidateId:string|null|undefined) {
+  if (!candidateId) return;
+  const {data:rows,error}=await db.from('itemtrace_reports').select('id,report_type,item_type,contact_value').in('id',[reportId,candidateId]);
+  if (error) throw new Error('Could not prepare found-item notice');
+  const found=rows?.find(row=>row.id===reportId && row.report_type==='found');
+  const lost=rows?.find(row=>row.id===candidateId && row.report_type==='lost');
+  if (!found || !lost) return;
+  const mail=foundCandidateEmail(lost.item_type);
+  await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`found-candidate:${reportId}:${candidateId}`,
+    kind:'found_candidate',reportId,to:lost.contact_value,...mail});
+}
+
+async function notifyApprovedMatch(db: ReturnType<typeof createClient>,caseId:string) {
+  const {data:review,error}=await db.from('itemtrace_review_cases').select('id,report_id,candidate_id,recipient_report_id,status').eq('id',caseId).single();
+  if (error || !review || review.status!=='approved' || !review.recipient_report_id) throw new Error('Approved match unavailable');
+  const {data:recipient,error:recipientError}=await db.from('itemtrace_reports').select('id,item_type,contact_value').eq('id',review.recipient_report_id).single();
+  if (recipientError || !recipient) throw new Error('Approved recipient unavailable');
+  const desk=await loadDeskInfo(db);
+  const mail=approvedMatchEmail(recipient.item_type,desk);
+  const delivery=await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`match-approved:${caseId}`,
+    kind:'match_approved',reportId:review.report_id,to:recipient.contact_value,...mail});
+  if (delivery.status==='sent') {
+    const {error:statusError}=await db.from('itemtrace_reports').update({status:'notified'}).eq('id',review.report_id).eq('status','awaiting_notification');
+    if (statusError) throw new Error('Email accepted, but notified status was not saved');
+  }
+  return delivery;
+}
+
+async function notifyPublicClaim(db: ReturnType<typeof createClient>,claimId:string) {
+  const {data:claim,error}=await db.from('itemtrace_public_claim_requests')
+    .select('id,report_id,item_type,claimant_email,email_status').eq('id',claimId).single();
+  if (error || !claim) throw new Error('Claim confirmation unavailable');
+  const desk=await loadDeskInfo(db);
+  const name=safeItemName(claim.item_type);
+  const mail={subject:`ItemTrace: claim confirmation for ${name}`,
+    text:`Your claim request for ${name} was saved. Please bring your student ID or government ID to the Lost and Found desk. Staff will verify ownership in person.\n\nLocation: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nThe other reporter's contact details remain private.`};
+  const delivery=await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`claim-confirmation:${claimId}`,
+    kind:'claim_confirmation',reportId:claim.report_id,to:claim.claimant_email,...mail});
+  if (delivery.status==='sent' && claim.email_status!=='sent') {
+    const {error:saveError}=await db.from('itemtrace_public_claim_requests')
+      .update({email_status:'sent',email_sent_at:new Date().toISOString(),email_message_id:delivery.provider_id}).eq('id',claimId);
+    if (saveError) throw new Error('Email accepted, but claim receipt was not saved');
+  }
+  return delivery;
+}
+
+async function notifyThankYou(db: ReturnType<typeof createClient>,caseId:string,message:string) {
+  const {data:review,error}=await db.from('itemtrace_review_cases').select('id,report_id,candidate_id,status').eq('id',caseId).single();
+  if (error || !review || review.status!=='approved') throw new Error('Claimed case unavailable');
+  const {data:rows,error:reportError}=await db.from('itemtrace_reports').select('id,report_type,item_type,contact_value').in('id',[review.report_id,review.candidate_id]);
+  if (reportError) throw new Error('Could not prepare thank-you email');
+  const found=rows?.find(row=>row.report_type==='found');
+  if (!found) throw new Error('Finder contact unavailable');
+  const mail=thankYouEmail(found.item_type,message);
+  return sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`thank-you:${caseId}`,
+    kind:'thank_you',reportId:review.report_id,to:found.contact_value,...mail});
 }
 
 async function analyzeReport(db: ReturnType<typeof createClient>, reportId: string,
@@ -141,7 +200,7 @@ async function processReport(db: ReturnType<typeof createClient>, reportId: stri
     const { data:candidates, error } = await db.from('itemtrace_reports')
       .select('id,report_type,item_type,description,location,occurred_on,occurred_at,standardized,created_at')
       .eq('report_type',opposite).eq('category',standardized.category)
-      .in('status',['waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification']).neq('id',reportId)
+      .in('status',['waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification','notified']).neq('id',reportId)
       .order('created_at',{ascending:true}).limit(limit);
     if (error) {
       await db.rpc('itemtrace_apply_processing',{p_report_id:reportId,p_standardized:standardized,p_retrieval:null,p_status:'needs_review',p_error:'T3 candidate query failed'});
@@ -160,6 +219,10 @@ async function processReport(db: ReturnType<typeof createClient>, reportId: stri
   if (data.status==='waiting_paused') return { ...data, standardized:null, retrieval:null };
   if (status==='awaiting_analysis' && data.status==='awaiting_analysis') {
     const analysis = await analyzeReport(db,reportId,usage);
+    if (report.report_type==='found' && analysis.status==='awaiting_review') {
+      try { await notifyNewFound(db,reportId,analysis.candidate_id || analysis.analysis?.top_candidate_id); }
+      catch { /* The report remains in review; the mail queue retains a failed attempt when possible. */ }
+    }
     return { ...analysis, standardized, retrieval };
   }
   return { ...data, standardized, retrieval };
@@ -172,7 +235,16 @@ async function processPending(db: ReturnType<typeof createClient>, usage: {model
   const { data:pending, error } = await db.from('itemtrace_reports').select('id,status').in('status',statuses).order('created_at',{ascending:true}).limit(20);
   if (error) throw new Error('Pending reports unavailable');
   let processed = 0;
-  for (const row of pending || []) { if (row.status==='awaiting_analysis') await analyzeReport(db,row.id,usage); else await processReport(db,row.id,usage); processed++; }
+  for (const row of pending || []) {
+    if (row.status==='awaiting_analysis') {
+      const analysis=await analyzeReport(db,row.id,usage);
+      if (analysis.status==='awaiting_review') {
+        try { await notifyNewFound(db,row.id,analysis.candidate_id || analysis.analysis?.top_candidate_id); }
+        catch { /* A mail failure does not overwrite the match-review state. */ }
+      }
+    } else await processReport(db,row.id,usage);
+    processed++;
+  }
   const { count } = await db.from('itemtrace_reports').select('id',{head:true,count:'exact'}).in('status',statuses);
   return { processed, remaining:count ?? 0 };
 }
@@ -190,7 +262,7 @@ Deno.serve(async (request) => {
     const ready = !error && data?.length === 4 && Boolean(Deno.env.get('OPENAI_API_KEY'));
     return answer(200, { ok: true, ready, model_ready:Boolean(Deno.env.get('OPENAI_API_KEY')),
       message: ready ? 'ItemTrace G3 is ready' : 'ItemTrace G3 migration or model secret is unavailable',
-      statuses: ['needs_review','waiting_paused','waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification','claimed','claim_pending_pickup'] });
+      statuses: ['needs_review','waiting_paused','waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification','notified','claimed','claim_pending_pickup'] });
   }
   if (request.method !== 'POST') return answer(405, { ok: false, status: 'error', reasons: ['Method not allowed'], dry_run: false, ms: Math.round(performance.now() - started), usage });
   try {
@@ -219,7 +291,10 @@ Deno.serve(async (request) => {
       const db=createClient(projectUrl,key,{auth:{persistSession:false}});
       const {data,error}=await db.rpc('itemtrace_request_public_claim',{p_report_id:body.report_id,p_email:body.email.trim()});
       if (error) return answer(409,{ok:false,reasons:[error.message]});
-      return answer(200,{ok:true,...data});
+      let delivery={status:'pending'} as {status:string;error?:string};
+      try { delivery=await notifyPublicClaim(db,data.claim_id); }
+      catch(error) { delivery={status:'pending',error:error instanceof Error?error.message:'Email could not be sent'}; }
+      return answer(200,{ok:true,...data,email_status:delivery.status,email_error:delivery.error||null});
     }
     if (action === 'browse_public_reports') {
       const offset=Number(body.offset || 0);
@@ -293,7 +368,7 @@ Deno.serve(async (request) => {
     }
     if (action === 'get_report_queue') {
       const filter = body.status_filter || 'all';
-      const allowed = ['all','validated','needs_review','waiting_paused','waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification','claimed','claim_pending_pickup'];
+      const allowed = ['all','validated','needs_review','waiting_paused','waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification','notified','claimed','claim_pending_pickup'];
       if (!allowed.includes(filter)) return answer(400,{ok:false,status:'error',reasons:['Invalid report status filter'],dry_run:false,ms:Math.round(performance.now()-started),usage});
       const offset = Number(body.offset || 0);
       if (!Number.isInteger(offset) || offset<0 || offset>100000) return answer(400,{ok:false,status:'error',reasons:['Invalid report offset'],dry_run:false,ms:Math.round(performance.now()-started),usage});
@@ -339,15 +414,27 @@ Deno.serve(async (request) => {
     if (action === 'record_match_decision') {
       if (typeof body.case_id!=='string' || !['approved','rejected','needs_clarification'].includes(body.decision)
         || typeof body.reason!=='string' || !body.reason.trim()) return answer(400,{ok:false,status:'error',reasons:['Case, decision, and reason required'],dry_run:false,ms:Math.round(performance.now()-started),usage});
+      if (body.decision==='approved') {
+        const {data:caseRow,error:caseError}=await db.from('itemtrace_review_cases').select('report_id,candidate_id').eq('id',body.case_id).single();
+        if (caseError || !caseRow) return answer(404,{ok:false,reasons:['Review case unavailable']});
+        const {data:lostReport,error:lostError}=await db.from('itemtrace_reports').select('id').in('id',[caseRow.report_id,caseRow.candidate_id]).eq('report_type','lost').single();
+        if (lostError || !lostReport || body.recipient_report_id!==lostReport.id) return answer(400,{ok:false,reasons:['Choose the lost report as notification recipient']});
+      }
       const {data,error} = await db.rpc('itemtrace_record_match_decision',{p_reviewer:user.id,p_case_id:body.case_id,
         p_decision:body.decision,p_reason:body.reason.trim(),p_recipient_report_id:body.decision==='approved' ? body.recipient_report_id : null});
       if (error) return answer(409,{ok:false,status:'error',reasons:[error.message],dry_run:false,ms:Math.round(performance.now()-started),usage});
-      return answer(200,{ok:true,...data,pickup_message:body.decision==='approved'?'請帶學生證或身分證到失物招領處領取':null,
+      let delivery=null;
+      if (body.decision==='approved') {
+        try { delivery=await notifyApprovedMatch(db,body.case_id); }
+        catch(error) { delivery={status:'pending',error:error instanceof Error?error.message:'Email could not be sent'}; }
+      }
+      return answer(200,{ok:true,...data,report_status:delivery?.status==='sent'?'notified':data.report_status,email_status:delivery?.status||null,email_error:delivery?.error||null,
+        pickup_message:body.decision==='approved'?'請帶學生證或身分證到失物招領處領取':null,
         dry_run:false,ms:Math.round(performance.now()-started),usage});
     }
     if (action === 'get_claimable_cases') {
       const {data:reports,error:reportError}=await db.from('itemtrace_reports')
-        .select('id,item_type').eq('status','awaiting_notification').order('created_at',{ascending:false}).limit(50);
+        .select('id,item_type').eq('status','notified').order('created_at',{ascending:false}).limit(50);
       if (reportError) throw new Error('Approved report statuses unavailable');
       const ids=(reports||[]).map(row=>row.id);
       const {data:cases,error}=ids.length?await db.from('itemtrace_review_cases')
@@ -359,10 +446,60 @@ Deno.serve(async (request) => {
     }
     if (action === 'mark_claimed') {
       if (typeof body.case_id!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.case_id)
-        || body.identity_checked_in_person!==true) return answer(400,{ok:false,status:'error',reasons:['Approved case and in-person ID confirmation required'],dry_run:false,ms:Math.round(performance.now()-started),usage});
+        || body.identity_checked_in_person!==true || (body.thank_you_message!==undefined && (typeof body.thank_you_message!=='string' || body.thank_you_message.trim().length>500
+          || /[^\s@]+@[^\s@]+\.[^\s@]+/.test(body.thank_you_message) || /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/.test(body.thank_you_message))))
+        return answer(400,{ok:false,status:'error',reasons:['Approved case, in-person ID confirmation, and a short optional thank-you are required'],dry_run:false,ms:Math.round(performance.now()-started),usage});
       const {data,error}=await db.rpc('itemtrace_mark_claimed',{p_reviewer:user.id,p_case_id:body.case_id,p_identity_checked:true});
       if (error) return answer(409,{ok:false,status:'error',reasons:[error.message],dry_run:false,ms:Math.round(performance.now()-started),usage});
-      return answer(200,{ok:true,...data,dry_run:false,ms:Math.round(performance.now()-started),usage});
+      let delivery=null;
+      const thanks=typeof body.thank_you_message==='string'?body.thank_you_message.trim():'';
+      if (thanks) {
+        const {error:saveError}=await db.from('itemtrace_claims').update({thank_you_message:thanks}).eq('case_id',body.case_id);
+        if (saveError) delivery={status:'pending',error:'Thank-you message could not be saved'};
+        else try {delivery=await notifyThankYou(db,body.case_id,thanks);}
+        catch(error) {delivery={status:'pending',error:error instanceof Error?error.message:'Thank-you email could not be sent'};}
+      }
+      return answer(200,{ok:true,...data,thank_you_email_status:delivery?.status||null,thank_you_email_error:delivery?.error||null,
+        dry_run:false,ms:Math.round(performance.now()-started),usage});
+    }
+    if (action === 'get_email_queue') {
+      const {data:messages,error}=await db.from('itemtrace_email_deliveries')
+        .select('id,kind,subject,delivery_status,last_attempt_status,last_error,attempt_count,created_at')
+        .eq('delivery_status','pending').order('created_at',{ascending:true}).limit(50);
+      if (error) throw new Error('Email queue unavailable');
+      return answer(200,{ok:true,messages});
+    }
+    if (action === 'send_pending_approved') {
+      const {data:reports,error:reportError}=await db.from('itemtrace_reports').select('id').eq('status','awaiting_notification').limit(20);
+      if (reportError) throw new Error('Approved notices unavailable');
+      const ids=(reports||[]).map(row=>row.id);
+      const {data:cases,error:caseError}=ids.length?await db.from('itemtrace_review_cases').select('id').in('report_id',ids).eq('status','approved'):{data:[],error:null};
+      if (caseError) throw new Error('Approved cases unavailable');
+      let sent=0,pending=0;
+      for (const row of cases||[]) {
+        try {const result=await notifyApprovedMatch(db,row.id); if (result.status==='sent') sent++; else pending++;}
+        catch {pending++;}
+      }
+      return answer(200,{ok:true,sent,pending});
+    }
+    if (action === 'retry_email') {
+      if (typeof body.email_id!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.email_id))
+        return answer(400,{ok:false,reasons:['Valid email ID required']});
+      const {data:message,error}=await db.from('itemtrace_email_deliveries').select('*').eq('id',body.email_id).single();
+      if (error || !message || message.delivery_status!=='pending') return answer(404,{ok:false,reasons:['Pending email not found']});
+      const delivery=await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:message.event_key,kind:message.kind,
+        reportId:message.report_id,to:message.recipient_email,subject:message.subject,text:message.body_text});
+      if (delivery.status==='sent' && message.kind==='match_approved') {
+        const {error:statusError}=await db.from('itemtrace_reports').update({status:'notified'}).eq('id',message.report_id).eq('status','awaiting_notification');
+        if (statusError) throw new Error('Email accepted, but notified status was not saved');
+      }
+      if (delivery.status==='sent' && message.kind==='claim_confirmation') {
+        const claimId=message.event_key.slice('claim-confirmation:'.length);
+        const {error:claimError}=await db.from('itemtrace_public_claim_requests')
+          .update({email_status:'sent',email_sent_at:new Date().toISOString(),email_message_id:delivery.provider_id}).eq('id',claimId).eq('email_status','pending');
+        if (claimError) throw new Error('Email accepted, but claim receipt was not saved');
+      }
+      return answer(200,{ok:true,email_status:delivery.status,email_error:delivery.error||null});
     }
     if (action === 'change_setting') {
       if (!['paused','matching_enabled','candidate_limit','review_threshold'].includes(body.key) || typeof body.reason !== 'string' || !body.reason.trim()) return answer(400,{ ok:false, status:'error', reasons:['Setting and reason required'], dry_run:false, ms:Math.round(performance.now()-started), usage });
