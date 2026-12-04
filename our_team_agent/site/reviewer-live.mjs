@@ -1,5 +1,6 @@
 import { ITEMTRACE_SUPABASE_URL, ITEMTRACE_PUBLISHABLE_KEY } from './itemtrace-config.mjs';
 import { countReportStats, displayReportId, displayStatus, statusBadgeClass } from './display.mjs';
+import { normalizeReviewerSettings } from './reviewer-settings.mjs';
 
 const loginStatus = document.querySelector('#login-status');
 const saveStatus = document.querySelector('#save-status');
@@ -39,14 +40,14 @@ async function callAgent(action, fields = {}) {
 
 async function refresh() {
   const response = await callAgent('get_settings');
-  current = response.settings;
-  document.querySelector('#controls').hidden = false;
+  current = normalizeReviewerSettings(response.settings);
   document.querySelector('#paused').checked = current.paused.enabled;
   document.querySelector('#matching-enabled').checked = current.matching_enabled.enabled;
   document.querySelector('#candidate-limit').value = current.candidate_limit.number_value;
   document.querySelector('#review-threshold').value = Number(current.review_threshold.decimal_value).toFixed(3);
   document.querySelector('#auto-approve-threshold').value = Number(current.auto_approve_threshold.decimal_value).toFixed(3);
   document.querySelector('#current-state').textContent = current.paused.enabled ? 'Paused: reports are saved; downstream processing waits.' : current.matching_enabled.enabled ? 'Running: standardization and candidate search are enabled.' : 'Standardization runs; candidate search is off.';
+  document.querySelector('#controls').hidden = false;
   await refreshAutoQueue();
   await refreshReviewQueue();
   await refreshClaimableCases();
@@ -167,6 +168,9 @@ async function refreshReviewQueue() {
   if (!client || !current) return;
   reviewQueue.textContent = 'Loading pending matches…';
   const response = await callAgent('get_review_queue');
+  const pendingBadge = document.querySelector('#quick-nav-pending');
+  pendingBadge.textContent = response.cases.length >= 50 ? '50+' : String(response.cases.length);
+  pendingBadge.hidden = false;
   reviewQueue.replaceChildren();
   if (!response.cases.length) { reviewQueue.textContent = 'No potential matches are waiting for a reviewer.'; return; }
   for (const item of response.cases) {
@@ -342,7 +346,7 @@ document.querySelector('#login-form').addEventListener('submit', async (event) =
   const { error } = await client.auth.signInWithPassword({ email:values.email, password:values.password });
   if (error) { loginStatus.textContent = error.message; return; }
   try { await refresh(); loginStatus.textContent = 'Signed in as an ItemTrace reviewer.'; document.querySelector('#sign-out').hidden = false; }
-  catch (error) { loginStatus.textContent = error.message; await client.auth.signOut(); }
+  catch (error) { loginStatus.textContent = error.message; current = null; document.querySelector('#controls').hidden = true; await client.auth.signOut(); }
 });
 
 document.querySelector('#save-setting').addEventListener('click', async () => {
@@ -384,6 +388,7 @@ document.querySelector('#sign-out').addEventListener('click', async () => {
   document.querySelector('#sign-out').hidden = true;
   loginStatus.textContent = 'Signed out.';
   reviewQueue.textContent = 'Sign in to load the queue.';
+  document.querySelector('#quick-nav-pending').hidden = true;
   autoQueue.textContent = 'Sign in to load agent decisions.';
   claimQueue.textContent = 'Sign in to load approved cases.';
   emailQueue.textContent = 'Sign in to load pending email.';

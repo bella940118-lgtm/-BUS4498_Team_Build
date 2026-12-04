@@ -71,8 +71,16 @@ async function signedInUser(request: Request, body: Record<string,unknown>, proj
 
 async function loadSettings(db: ReturnType<typeof createClient>) {
   const { data, error } = await db.from('itemtrace_settings').select('key,enabled,number_value,decimal_value,reason,changed_at').in('key',['paused','matching_enabled','candidate_limit','review_threshold','auto_approve_threshold']);
-  if (error || !data || data.length !== 5) throw new Error('ItemTrace settings unavailable');
-  return Object.fromEntries(data.map(row => [row.key, row])) as Record<string, { enabled:boolean|null; number_value:number|null; decimal_value:number|null; reason:string; changed_at:string }>;
+  if (error || !data) throw new Error('ItemTrace settings unavailable');
+  const settings=Object.fromEntries(data.map(row => [row.key, row])) as Record<string, { enabled:boolean|null; number_value:number|null; decimal_value:number|null; reason:string; changed_at:string }>;
+  if (!settings.paused || !settings.matching_enabled || !settings.candidate_limit) throw new Error('ItemTrace core settings unavailable');
+  for (const [key,defaultValue,minimum] of [['review_threshold',0.3,0.3],['auto_approve_threshold',0.85,0.7]] as const) {
+    const value=Number(settings[key]?.decimal_value);
+    if (!Number.isFinite(value) || value<minimum || value>1)
+      settings[key]={...(settings[key]||{enabled:null,number_value:null,reason:'Default numeric setting',changed_at:''}),key,decimal_value:defaultValue};
+    else settings[key]={...settings[key],decimal_value:Number(value.toFixed(3))};
+  }
+  return settings;
 }
 
 async function notifyNewFound(db: ReturnType<typeof createClient>,reportId:string,candidateId:string|null|undefined) {
