@@ -13,6 +13,9 @@ const signUpButton = document.querySelector('#student-sign-up');
 const ITEMTRACE_EMAIL_REDIRECT_URL = 'https://bella940118-lgtm.github.io/-BUS4498_Team_Build/';
 let client = null;
 let pendingRequestId;
+let currentAccountKey = null;
+let currentAccountEmail = '';
+let accountVersion = 0;
 
 const details = { needs_review:'A reviewer will ask for these corrections before processing:',
   waiting_paused:'Intake succeeded. No standardization or search runs while paused.',
@@ -34,13 +37,16 @@ function requestId() {
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 
-async function callAgent(action, fields = {}) {
+async function callAgent(action, fields = {}, sessionToken) {
   if (!client) throw new Error('ItemTrace is not connected. Ask the team to configure the publishable key.');
-  const {data:{session},error} = await client.auth.getSession();
-  if (error || !session?.access_token) throw new Error('Sign in again before continuing');
+  if (!sessionToken) {
+    const {data:{session},error} = await client.auth.getSession();
+    if (error || !session?.access_token) throw new Error('Sign in again before continuing');
+    sessionToken = session.access_token;
+  }
   const response = await fetch(`${ITEMTRACE_SUPABASE_URL}/functions/v1/itemtrace-agent`, {
     method:'POST',headers:{apikey:ITEMTRACE_PUBLISHABLE_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({action,session_token:session.access_token,...fields}),
+    body:JSON.stringify({action,session_token:sessionToken,...fields}),
   });
   const body = await response.json().catch(() => { throw new Error('ItemTrace service returned an unreadable response'); });
   if (!response.ok || !body.ok) throw new Error(body.reasons?.join('; ') || 'ItemTrace request failed');
@@ -50,6 +56,14 @@ async function callAgent(action, fields = {}) {
 function clearErrors() {
   for (const item of form.querySelectorAll('.field-error')) item.remove();
   for (const field of form.elements) field.removeAttribute?.('aria-invalid');
+}
+
+function resetReportForm(email = '') {
+  form.reset();
+  clearErrors();
+  const contact = form.elements.namedItem('contact_value');
+  if (contact) contact.value = email;
+  pendingRequestId = undefined;
 }
 
 function showFieldErrors(reasons) {
@@ -68,8 +82,10 @@ function showFieldErrors(reasons) {
   return list;
 }
 
-async function loadMyReports() {
+async function loadMyReports(expectedAccountVersion = accountVersion) {
+  if (expectedAccountVersion !== accountVersion) return;
   const data = await callAgent('get_my_reports');
+  if (expectedAccountVersion !== accountVersion) return;
   myReports.replaceChildren();
   if (!data.reports.length) { myReports.textContent = 'No saved reports yet.'; return; }
   for (const item of data.reports) {
@@ -84,17 +100,40 @@ async function loadMyReports() {
 async function showSession() {
   if (!client) return;
   const {data:{session}} = await client.auth.getSession();
-  const email = session?.user?.email;
-  form.hidden = !email;
-  loginForm.hidden = Boolean(email);
-  signUpButton.hidden = Boolean(email);
-  signOutButton.hidden = !email;
-  refreshReports.hidden = !email;
+  const user = session?.user;
+  const email = user?.email || '';
+  const accountKey = user ? (user.id || email) : null;
+  const accountChanged = accountKey !== currentAccountKey || email !== currentAccountEmail;
+  if (accountChanged) {
+    accountVersion += 1;
+    currentAccountKey = accountKey;
+    currentAccountEmail = email;
+    resetReportForm(email);
+    loginForm.reset();
+    result.replaceChildren();
+    myReports.textContent = accountKey ? 'Loading your reports…' : 'Sign in to load your reports.';
+  }
+  if (!accountKey) {
+    resetReportForm();
+    loginForm.reset();
+    result.replaceChildren();
+    myReports.textContent = 'Sign in to load your reports.';
+    form.hidden = true;
+    loginForm.hidden = false;
+    signUpButton.hidden = false;
+    signOutButton.hidden = true;
+    refreshReports.hidden = true;
+    authStatus.textContent = 'Sign in or create an account to save a report.';
+    return;
+  }
+  form.hidden = false;
+  loginForm.hidden = true;
+  signUpButton.hidden = true;
+  signOutButton.hidden = false;
+  refreshReports.hidden = false;
   form.elements.namedItem('contact_value').value = email || '';
   authStatus.textContent = email ? `Signed in as ${email}.` : 'Sign in or create an account to save a report.';
-  if (email) {
-    try { await loadMyReports(); } catch (error) { myReports.textContent = `Could not load your reports: ${error.message}`; }
-  } else { myReports.textContent = 'Sign in to load your reports.'; result.replaceChildren(); pendingRequestId = undefined; }
+  try { await loadMyReports(accountVersion); } catch (error) { myReports.textContent = `Could not load your reports: ${error.message}`; }
 }
 
 loginForm.addEventListener('submit',async event => {
@@ -129,17 +168,23 @@ form.addEventListener('submit',async event => {
   const button = form.querySelector('button[type=submit]'); button.disabled = true;
   try {
     clearErrors();
+    const submissionVersion = accountVersion;
+    const {data:{session},error:sessionError} = await client.auth.getSession();
+    const sessionEmail = session?.user?.email || '';
+    const sessionAccountKey = session?.user ? (session.user.id || sessionEmail) : null;
+    if (sessionError || !session?.access_token || sessionAccountKey !== currentAccountKey) throw new Error('Sign in again before continuing');
     const report = Object.fromEntries(new FormData(form));
     delete report.photo;
+    report.contact_value = sessionEmail;
     pendingRequestId ||= requestId();
     const photo = form.elements.namedItem('photo')?.files?.[0];
     if (photo) {
-      const {data:{session}} = await client.auth.getSession();
       if (!session?.user?.id) throw new Error('Sign in again before uploading a photo');
       report.photo_url = await uploadPhoto(client,session.user.id,pendingRequestId,photo);
     }
-    const data = await callAgent('submit_report',{report,client_request_id:pendingRequestId});
-    pendingRequestId = undefined;
+    const data = await callAgent('submit_report',{report,client_request_id:pendingRequestId},session.access_token);
+    if (submissionVersion !== accountVersion || sessionAccountKey !== currentAccountKey) return;
+    resetReportForm(currentAccountEmail);
     result.replaceChildren();
     const badge = document.createElement('span'); badge.className = statusBadgeClass(data.status);
     badge.textContent = displayStatus(data.status);
@@ -168,7 +213,7 @@ form.addEventListener('submit',async event => {
       } catch (error) { detail.textContent = `Could not refresh: ${error.message}`; }
     });
     result.append(refresh);
-    await loadMyReports();
+    await loadMyReports(submissionVersion);
   } catch (error) {
     result.replaceChildren();
     const message = document.createElement('p'); message.textContent = `Could not save: ${error.message}. You can retry with the same request ID.`;

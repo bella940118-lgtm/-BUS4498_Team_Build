@@ -12,7 +12,7 @@ test('signed-in Save report calls Edge Function with a valid retry ID and render
   const old = {document:globalThis.document,window:globalThis.window,fetch:globalThis.fetch,
     FormData:globalThis.FormData};
   const oldCrypto = Object.getOwnPropertyDescriptor(globalThis,'crypto');
-  function element() { return {hidden:false,disabled:false,value:'',textContent:'',children:[],listeners:{},
+  function element() { return {hidden:false,disabled:false,value:'',textContent:'',children:[],listeners:{},reset(){this.resetCount=(this.resetCount||0)+1;},
     addEventListener(name,fn){this.listeners[name]=fn;},replaceChildren(){this.children=[];},append(...nodes){this.children.push(...nodes);},
     querySelectorAll(){return [];},removeAttribute(){},setAttribute(){},insertAdjacentElement(){}}; }
   const nodes = Object.fromEntries(['#report-form','#result','#student-login','#student-auth-status','#my-reports',
@@ -44,6 +44,8 @@ test('signed-in Save report calls Edge Function with a valid retry ID and render
     assert.equal(sent.headers.apikey,'sb_publishable_test');
     assert.equal(sent.body.session_token,'test-session');
     assert.match(sent.body.client_request_id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.equal(sent.body.report.contact_value,'student@example.edu');
+    assert.ok(nodes['#report-form'].resetCount > 0);
     assert.equal(submitButton.disabled,false);
     assert.ok(nodes['#result'].children.some(x=>x.textContent==='Status: Waiting for matching'));
     assert.ok(nodes['#result'].children.some(x=>x.textContent==='Report IT-00000000'));
