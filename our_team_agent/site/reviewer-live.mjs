@@ -163,13 +163,21 @@ async function refreshSuspendedQueue() {
   suspendedQueue.textContent = 'Loading suspended reports…';
   const response = await callAgent('get_suspended_reports');
   const reports = response.reports || [];
+  const count = Number.isInteger(response.total) ? response.total : reports.length;
+  for (const badge of [document.querySelector('#quick-nav-suspended'),document.querySelector('#suspended-heading-count')]) {
+    badge.textContent = String(count);
+    badge.hidden = false;
+  }
   suspendedQueue.replaceChildren();
   if (!reports.length) { suspendedQueue.textContent = 'No reports are suspended.'; return; }
   for (const item of reports) {
     const card = document.createElement('article');
-    card.className = 'queue-card space-y-3';
+    card.className = 'queue-card suspended-card space-y-3';
     const title = document.createElement('h3');
     title.textContent = `${item.item_type || 'Item'} · ${displayReportId(item.id)}`;
+    const badge = document.createElement('span');
+    badge.className = 'suspended-card-badge';
+    badge.textContent = 'SUSPENDED';
     const detail = document.createElement('p');
     detail.textContent = `${item.report_type || 'Report'} · ${item.description || 'No description'} · ${displayLocation(item.location,item.location_details) || 'Location unknown'} · ${item.occurred_on || 'Date unknown'}`;
     const reason = document.createElement('p');
@@ -193,7 +201,7 @@ async function refreshSuspendedQueue() {
       catch (error) { suspendedQueueStatus.textContent = `Could not delete ${displayReportId(item.id)}: ${error.message}`; restore.disabled = false; remove.disabled = false; }
     });
     actions.append(restore,remove);
-    card.append(title,detail,reason,actions);
+    card.append(badge,title,detail,reason,actions);
     suspendedQueue.append(card);
   }
 }
@@ -530,6 +538,7 @@ document.querySelector('#sign-out').addEventListener('click', async () => {
   clarificationQueue.textContent = 'Sign in to load clarification requests.';
   autoQueue.textContent = 'Sign in to load agent decisions.';
   suspendedQueue.textContent = 'Sign in to load suspended reports.';
+  for (const badge of [document.querySelector('#quick-nav-suspended'),document.querySelector('#suspended-heading-count')]) badge.hidden = true;
   claimQueue.textContent = 'Sign in to load approved cases.';
   emailQueue.textContent = 'Sign in to load pending email.';
   reportQueue.textContent = 'Sign in to load reports.';

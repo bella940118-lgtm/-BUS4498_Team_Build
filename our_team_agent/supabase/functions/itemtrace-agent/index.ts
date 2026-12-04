@@ -465,11 +465,11 @@ Deno.serve(async (request) => {
       return answer(200,{ ok:true, status:'ready', settings, dry_run:false, ms:Math.round(performance.now()-started), usage });
     }
     if (action === 'get_suspended_reports') {
-      const {data:reports,error}=await db.from('itemtrace_reports')
-        .select('id,report_type,item_type,description,location,location_details,occurred_on,created_at,suspension_reason')
+      const {data:reports,error,count}=await db.from('itemtrace_reports')
+        .select('id,report_type,item_type,description,location,location_details,occurred_on,created_at,suspension_reason',{count:'exact'})
         .eq('status','suspended').order('created_at',{ascending:true}).limit(100);
       if (error) throw new Error('Suspended reports unavailable');
-      return answer(200,{ok:true,status:'ready',reports:reports||[]});
+      return answer(200,{ok:true,status:'ready',reports:reports||[],total:count||0});
     }
     if (action === 'restore_suspended_report' || action === 'delete_suspended_report') {
       if (!uuid(body.report_id)) return answer(400,{ok:false,reasons:['Valid suspended report ID required']});
