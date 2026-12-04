@@ -1,7 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {approvedMatchEmail,claimConfirmationEmail,foundCandidateEmail,thankYouEmail,safeItemName,sendRecordedEmail} from '../supabase/functions/itemtrace-agent/email.mjs';
+import {approvedMatchEmail,approvedFinderEmail,claimConfirmationEmail,foundCandidateEmail,thankYouEmail,notificationHtml,safeItemName,sendRecordedEmail} from '../supabase/functions/itemtrace-agent/email.mjs';
+
+test('all notification HTML uses the email-safe ItemTrace design while text stays intact',async()=>{
+  const desk={location:'Cal Poly Lost & Found, Building 70',phone:'805-756-5555',hours:'Monday–Friday, 7:30 AM – 4:30 PM'};
+  const messages=[
+    ['match_approved',approvedMatchEmail('red backpack',desk)],
+    ['match_approved',approvedFinderEmail('red backpack',desk)],
+    ['found_candidate',foundCandidateEmail('red backpack')],
+    ['claim_confirmation',claimConfirmationEmail('red backpack','4ce725e1-3b7e-4970-9def-7e364513f77a',desk)],
+    ['thank_you',thankYouEmail('red backpack','Thank you for returning it!')],
+  ];
+  for (const [kind,message] of messages) {
+    const originalText=message.text;
+    const html=notificationHtml({kind,...message});
+    assert.match(html,/<table role="presentation"/);
+    assert.match(html,/background:#154734;color:#FFFFFF/);
+    assert.match(html,/background:#F8E08E/);
+    assert.match(html,/background:#F2F2F2/);
+    assert.match(html,/max-width:600px/);
+    assert.match(html,/background:#E8F2EC/);
+    assert.match(html,/href="https:\/\/bella940118-lgtm\.github\.io\/-BUS4498_Team_Build\/browse\.html"/);
+    assert.match(html,/Building 70/);
+    assert.match(html,/805-756-5555/);
+    assert.match(html,/7:30 AM/);
+    assert.match(html,/contact details remain private/i);
+    assert.doesNotMatch(html,/<(?:script|style|img)\b/i);
+    assert.doesNotMatch(html,/@example\.edu/);
+    assert.equal(message.text,originalText);
+  }
+  const claimHtml=notificationHtml({kind:'claim_confirmation',...messages[3][1]});
+  assert.match(claimHtml,/font-family:ui-monospace[^>]*font-size:32px[^>]*>IT-4CE725E1/);
+  const thankYouHtml=notificationHtml({kind:'thank_you',...messages[4][1]});
+  assert.match(thankYouHtml,/Thank you for returning it!/);
+  assert.doesNotMatch(thankYouHtml,/finding red backpack<\/div>/);
+});
 
 test('public claim queues a private confirmation with a prominent item ID and desk details',async()=>{
   const desk={location:'Cal Poly Lost & Found, Building 70',phone:'805-756-5555',hours:'Monday–Friday, 7:30 AM – 4:30 PM'};

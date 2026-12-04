@@ -27,10 +27,40 @@ export function claimConfirmationEmail(item,reportId,desk,location='',details=''
     text:`Your ${name} is being held at the Lost & Found Center.\n\nITEM ID: ${itemId}\n\n${reportedLocationLine(location,details)}Bring this item ID AND your student ID to collect it. Staff will verify ownership in person.\n\nDesk address: ${desk.location}\nPhone: ${desk.phone}\nHours: ${desk.hours}\n\nThe finder's and other reporters' contact details remain private.`};
 }
 
-export function claimConfirmationHtml(text) {
-  const escape=value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const escapeHtml=value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+const DEFAULT_DESK={location:'Cal Poly Lost & Found, Building 70',phone:'805-756-5555',hours:'Monday–Friday, 7:30 AM – 4:30 PM'};
+
+export function notificationHtml({kind,subject,text}) {
   const itemId=/\bIT-[0-9A-F]{8}\b/.exec(text)?.[0] || '';
-  return `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#154734;max-width:560px">${itemId ? `<p style="font-size:14px;font-weight:700">Bring this item ID to the desk</p><p style="font-size:32px;font-weight:800;letter-spacing:.06em;margin:8px 0 20px">${itemId}</p>` : ''}<p>${escape(text).replace(/\n/g,'<br>')}</p></div>`;
+  const itemName=/(?:for finding|for) (.+)$/.exec(String(subject))?.[1] || 'item';
+  const keyFact=kind==='claim_confirmation'&&itemId?itemId:itemName;
+  const lines=String(text).split('\n');
+  const desk={...DEFAULT_DESK};
+  const body=[];
+  let privacy='';
+  for (const line of lines) {
+    if (line.startsWith('Desk address: ')) {desk.location=line.slice(14);continue;}
+    if (line.startsWith('Location: ')) {desk.location=line.slice(10);continue;}
+    if (line.startsWith('Phone: ')) {desk.phone=line.slice(7);continue;}
+    if (line.startsWith('Hours: ')) {desk.hours=line.slice(7);continue;}
+    const privateNote=/(?:The finder's and other reporters' contact details|The other reporter's contact details|Contact details) remain private\.$/i.exec(line);
+    if (privateNote) {
+      const preceding=line.slice(0,privateNote.index).trim();
+      if (preceding) body.push(preceding);
+      privacy=privateNote[0];
+      continue;
+    }
+    body.push(line);
+  }
+  const bodyHtml=escapeHtml(body.join('\n').trim()).replace(/\n\n/g,'</p><p style="margin:0 0 16px;line-height:1.6">').replace(/\n/g,'<br>');
+  const keyStyle=kind==='claim_confirmation'
+    ? 'font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:32px;font-weight:800;letter-spacing:2px;'
+    : 'font-size:24px;font-weight:700;line-height:1.3;';
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background:#F2F2F2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1F2933"><tr><td align="center" style="padding:28px 12px"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" style="width:100%;max-width:600px;border-collapse:collapse;background:#FFFFFF"><tr><td style="background:#154734;color:#FFFFFF;padding:24px 30px;font-size:24px;font-weight:800">ItemTrace</td></tr><tr><td style="height:4px;background:#F8E08E;font-size:0;line-height:0">&nbsp;</td></tr><tr><td style="padding:28px 30px 10px"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background:#E8F2EC;border-left:4px solid #154734"><tr><td style="padding:18px 20px"><div style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#456553">${kind==='claim_confirmation'?'Bring this item ID to the desk':'ItemTrace update'}</div><div style="margin-top:8px;color:#154734;${keyStyle}">${escapeHtml(keyFact)}</div></td></tr></table></td></tr><tr><td style="padding:14px 30px 6px;font-size:16px"><p style="margin:0 0 16px;line-height:1.6">${bodyHtml}</p></td></tr><tr><td style="padding:4px 30px 28px"><a href="${PUBLIC_BOARD_URL}" style="display:inline-block;background:#154734;color:#FFFFFF;text-decoration:none;font-size:15px;font-weight:700;padding:13px 20px;border-radius:6px">View ItemTrace</a></td></tr><tr><td style="padding:0 30px 28px"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background:#F5F7F6"><tr><td style="padding:18px 20px;font-size:14px;line-height:1.6"><strong style="color:#154734">Lost &amp; Found desk</strong><br>${escapeHtml(desk.location)}<br>${escapeHtml(desk.phone)}<br>${escapeHtml(desk.hours)}${privacy?`<p style="margin:14px 0 0;color:#66706B;font-size:12px;line-height:1.5">${escapeHtml(privacy)}</p>`:''}</td></tr></table></td></tr></table></td></tr></table>`;
+}
+
+export function claimConfirmationHtml(text) {
+  return notificationHtml({kind:'claim_confirmation',subject:'ItemTrace: claim confirmation',text});
 }
 
 export function approvedMatchEmail(item,desk,approvedBy='reviewer',location='',details='') {
@@ -74,7 +104,7 @@ export async function sendRecordedEmail({db,apiKey,eventKey,kind,reportId=null,t
     const response=await fetcher('https://api.resend.com/emails',{
       method:'POST',headers:{Authorization:`Bearer ${apiKey}`,'Content-Type':'application/json','Idempotency-Key':eventKey},
       body:JSON.stringify({from:'ItemTrace <onboarding@resend.dev>',to:[row.recipient_email],subject,text,
-        ...(kind==='claim_confirmation'?{html:claimConfirmationHtml(text)}:{})}),
+        html:notificationHtml({kind,subject,text})}),
       signal:AbortSignal.timeout(15000),
     });
     const body=await response.json().catch(()=>({}));
