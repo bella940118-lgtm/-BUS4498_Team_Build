@@ -57,9 +57,9 @@ async function refresh() {
   document.querySelector('#implausible-items').value = current.implausible_items?.text_value || '';
   document.querySelector('#current-state').textContent = current.paused.enabled ? 'Paused: reports are saved; downstream processing waits.' : current.matching_enabled.enabled ? 'Running: standardization and candidate search are enabled.' : 'Standardization runs; candidate search is off.';
   document.querySelector('#controls').hidden = false;
+  await refreshSuspendedQueue();
   await refreshAutoQueue();
   await refreshReviewQueue();
-  await refreshSuspendedQueue();
   await refreshClarificationQueue();
   await refreshClaimableCases();
   await refreshPublicClaims();
@@ -492,6 +492,20 @@ document.querySelector('#login-form').addEventListener('submit', async (event) =
   try { await refresh(); loginStatus.textContent = 'Signed in as an ItemTrace reviewer.'; document.querySelector('#sign-out').hidden = false; }
   catch (error) { loginStatus.textContent = error.message; current = null; document.querySelector('#controls').hidden = true; await client.auth.signOut(); }
 });
+
+if (client) {
+  void (async () => {
+    try {
+      const {data:{session}} = await client.auth.getSession();
+      if (!session?.access_token) return;
+      await refresh();
+      loginStatus.textContent = 'Signed in as an ItemTrace reviewer.';
+      document.querySelector('#sign-out').hidden = false;
+    } catch (error) {
+      loginStatus.textContent = `Could not load reviewer workspace: ${error.message}`;
+    }
+  })();
+}
 
 document.querySelector('#save-setting').addEventListener('click', async () => {
   if (!current) return;

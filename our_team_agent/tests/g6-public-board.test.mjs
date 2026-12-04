@@ -57,11 +57,12 @@ test('public board combines filters, tag search, and date ordering', () => {
   assert.equal(filterBoardItems(rows,{...filters,query:'silver'}).length,0);
 });
 
-test('home categories and claim action lead to the public board and sign-in', async () => {
+test('home category tiles select the form while the browse link stays available', async () => {
   const home=await readFile(new URL('../site/index.html',import.meta.url),'utf8');
   const board=await readFile(new URL('../site/browse.html',import.meta.url),'utf8');
   const script=await readFile(new URL('../site/browse.mjs',import.meta.url),'utf8');
-  for (const category of ['bags','electronics','keys','cards','other']) assert.match(home,new RegExp(`browse\\.html\\?category=${category}`));
+  for (const category of ['bags','electronics','keys','cards','wallets','clothing','other'])
+    assert.match(home,new RegExp(`href="#report-heading" data-form-category="${category}"`));
   assert.match(home,/href="browse\.html">Browse all items/);
   for (const id of ['filter-query','filter-category','filter-location','filter-type','filter-status','sort-order','clear-filters']) assert.match(board,new RegExp(`id="${id}"`));
   assert.match(script,/canRequestPublicClaim\(item\)/);
