@@ -119,7 +119,7 @@ async function notifyNewFound(db: ReturnType<typeof createClient>,reportId:strin
   const found=rows?.find(row=>row.id===reportId && row.report_type==='found');
   const lost=rows?.find(row=>row.id===candidateId && row.report_type==='lost');
   if (!found || !lost) return;
-  const mail=foundCandidateEmail(lost.item_type,found.location,found.location_details);
+  const mail=foundCandidateEmail(lost.item_type,found.location,found.location_details,found.id);
   await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`found-candidate:${reportId}:${candidateId}`,
     kind:'found_candidate',reportId,to:lost.contact_value,...mail});
 }
@@ -135,8 +135,8 @@ async function notifyApprovedMatch(db: ReturnType<typeof createClient>,caseId:st
   const key=`match-approved:${caseId}:round${review.approval_round}`;
   const outcomes=[];
   for (const [role,recipient,mail] of [
-    ['lost',lost,approvedMatchEmail(lost.item_type,desk,review.approval_source,found.location,found.location_details)],
-    ['found',found,approvedFinderEmail(found.item_type,desk,review.approval_source,found.location,found.location_details)],
+    ['lost',lost,approvedMatchEmail(lost.item_type,desk,review.approval_source,found.location,found.location_details,found.id)],
+    ['found',found,approvedFinderEmail(found.item_type,desk,review.approval_source,found.location,found.location_details,found.id)],
   ] as const) {
     try { outcomes.push(await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`${key}:${role}`,
       kind:'match_approved',reportId:review.report_id,to:recipient.contact_value,...mail})); }
@@ -176,7 +176,7 @@ async function notifyThankYou(db: ReturnType<typeof createClient>,caseId:string,
   if (reportError) throw new Error('Could not prepare thank-you email');
   const found=rows?.find(row=>row.report_type==='found');
   if (!found) throw new Error('Finder contact unavailable');
-  const mail=thankYouEmail(found.item_type,message);
+  const mail=thankYouEmail(found.item_type,message,found.id);
   return sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`thank-you:${caseId}`,
     kind:'thank_you',reportId:review.report_id,to:found.contact_value,...mail});
 }

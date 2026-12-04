@@ -8,6 +8,7 @@ export function safeItemName(value) {
 }
 
 export function shortItemId(reportId) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(reportId || ''))) throw new Error('Valid report ID required for email');
   return `IT-${String(reportId || '').slice(0,8).toUpperCase()}`;
 }
 
@@ -32,8 +33,9 @@ const DEFAULT_DESK={location:'Cal Poly Lost & Found, Building 70',phone:'805-756
 
 export function notificationHtml({kind,subject,text}) {
   const itemId=/\bIT-[0-9A-F]{8}\b/.exec(text)?.[0] || '';
-  const itemName=/(?:for finding|for) (.+)$/.exec(String(subject))?.[1] || 'item';
-  const keyFact=kind==='claim_confirmation'&&itemId?itemId:itemName;
+  const itemName=kind==='claim_confirmation'
+    ? /Your (.+?) is being held at the Lost & Found Center\./.exec(text)?.[1] || 'item'
+    : /(?:for finding|for) (.+)$/.exec(String(subject))?.[1] || 'item';
   const lines=String(text).split('\n');
   const desk={...DEFAULT_DESK};
   const body=[];
@@ -53,38 +55,36 @@ export function notificationHtml({kind,subject,text}) {
     body.push(line);
   }
   const bodyHtml=escapeHtml(body.join('\n').trim()).replace(/\n\n/g,'</p><p style="margin:0 0 16px;line-height:1.6">').replace(/\n/g,'<br>');
-  const keyStyle=kind==='claim_confirmation'
-    ? 'font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:32px;font-weight:800;letter-spacing:2px;'
-    : 'font-size:24px;font-weight:700;line-height:1.3;';
-  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background:#F2F2F2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1F2933"><tr><td align="center" style="padding:28px 12px"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" style="width:100%;max-width:600px;border-collapse:collapse;background:#FFFFFF"><tr><td style="background:#154734;color:#FFFFFF;padding:24px 30px;font-size:24px;font-weight:800">ItemTrace</td></tr><tr><td style="height:4px;background:#F8E08E;font-size:0;line-height:0">&nbsp;</td></tr><tr><td style="padding:28px 30px 10px"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background:#E8F2EC;border-left:4px solid #154734"><tr><td style="padding:18px 20px"><div style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#456553">${kind==='claim_confirmation'?'Bring this item ID to the desk':'ItemTrace update'}</div><div style="margin-top:8px;color:#154734;${keyStyle}">${escapeHtml(keyFact)}</div></td></tr></table></td></tr><tr><td style="padding:14px 30px 6px;font-size:16px"><p style="margin:0 0 16px;line-height:1.6">${bodyHtml}</p></td></tr><tr><td style="padding:4px 30px 28px"><a href="${PUBLIC_BOARD_URL}" style="display:inline-block;background:#154734;color:#FFFFFF;text-decoration:none;font-size:15px;font-weight:700;padding:13px 20px;border-radius:6px">View ItemTrace</a></td></tr><tr><td style="padding:0 30px 28px"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background:#F5F7F6"><tr><td style="padding:18px 20px;font-size:14px;line-height:1.6"><strong style="color:#154734">Lost &amp; Found desk</strong><br>${escapeHtml(desk.location)}<br>${escapeHtml(desk.phone)}<br>${escapeHtml(desk.hours)}${privacy?`<p style="margin:14px 0 0;color:#66706B;font-size:12px;line-height:1.5">${escapeHtml(privacy)}</p>`:''}</td></tr></table></td></tr></table></td></tr></table>`;
+  const keyStyle='font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:32px;font-weight:800;letter-spacing:2px;';
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background:#F2F2F2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1F2933"><tr><td align="center" style="padding:28px 12px"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" style="width:100%;max-width:600px;border-collapse:collapse;background:#FFFFFF"><tr><td style="background:#154734;color:#FFFFFF;padding:24px 30px;font-size:24px;font-weight:800">ItemTrace</td></tr><tr><td style="height:4px;background:#F8E08E;font-size:0;line-height:0">&nbsp;</td></tr><tr><td style="padding:28px 30px 10px"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background:#E8F2EC;border-left:4px solid #154734"><tr><td style="padding:18px 20px"><div style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#456553">${kind==='claim_confirmation'?'Bring this item ID to the desk':'ItemTrace update'}</div><div style="margin-top:8px;color:#154734;font-size:24px;font-weight:700;line-height:1.3;">${escapeHtml(itemName)}</div><div style="margin-top:8px;color:#154734;${keyStyle}">${escapeHtml(itemId)}</div></td></tr></table></td></tr><tr><td style="padding:14px 30px 6px;font-size:16px"><p style="margin:0 0 16px;line-height:1.6">${bodyHtml}</p></td></tr><tr><td style="padding:4px 30px 28px"><a href="${PUBLIC_BOARD_URL}" style="display:inline-block;background:#154734;color:#FFFFFF;text-decoration:none;font-size:15px;font-weight:700;padding:13px 20px;border-radius:6px">View ItemTrace</a></td></tr><tr><td style="padding:0 30px 28px"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background:#F5F7F6"><tr><td style="padding:18px 20px;font-size:14px;line-height:1.6"><strong style="color:#154734">Lost &amp; Found desk</strong><br>${escapeHtml(desk.location)}<br>${escapeHtml(desk.phone)}<br>${escapeHtml(desk.hours)}${privacy?`<p style="margin:14px 0 0;color:#66706B;font-size:12px;line-height:1.5">${escapeHtml(privacy)}</p>`:''}</td></tr></table></td></tr></table></td></tr></table>`;
 }
 
 export function claimConfirmationHtml(text) {
   return notificationHtml({kind:'claim_confirmation',subject:'ItemTrace: claim confirmation',text});
 }
 
-export function approvedMatchEmail(item,desk,approvedBy='reviewer',location='',details='') {
-  const name=safeItemName(item);
+export function approvedMatchEmail(item,desk,approvedBy='reviewer',location='',details='',reportId) {
+  const name=safeItemName(item),itemId=shortItemId(reportId);
   return {subject:`ItemTrace: possible match for ${name}`,
-    text:`${approvedBy==='agent'?'The ItemTrace agent':'A reviewer'} approved a possible match for your ${name}. Please bring your student ID or government ID to the Lost and Found desk to claim the item. Staff will verify ownership in person.\n\n${reportedLocationLine(location,details)}Location: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nA match is not proof of ownership. The other reporter's contact details remain private.`};
+    text:`${approvedBy==='agent'?'The ItemTrace agent':'A reviewer'} approved a possible match for your ${name}. Please bring item ID ${itemId} AND your student ID or government ID to the Lost and Found desk to claim the item. Staff will verify ownership in person.\n\nITEM ID: ${itemId}\n\n${reportedLocationLine(location,details)}Location: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nA match is not proof of ownership. The other reporter's contact details remain private.`};
 }
 
-export function approvedFinderEmail(item,desk,approvedBy='reviewer',location='',details='') {
-  const name=safeItemName(item);
+export function approvedFinderEmail(item,desk,approvedBy='reviewer',location='',details='',reportId) {
+  const name=safeItemName(item),itemId=shortItemId(reportId);
   return {subject:`ItemTrace: match approved for ${name}`,
-    text:`${approvedBy==='agent'?'The ItemTrace agent':'A reviewer'} approved a possible match for the ${name} you found. The person who reported it lost has been asked to visit the Lost and Found desk with an ID. Staff will verify ownership in person.\n\n${reportedLocationLine(location,details)}Location: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nThe other reporter's contact details remain private.`};
+    text:`${approvedBy==='agent'?'The ItemTrace agent':'A reviewer'} approved a possible match for the ${name} you found. The person who reported it lost has been asked to bring item ID ${itemId} and a student ID or government ID to the Lost and Found desk. Staff will verify ownership in person.\n\nITEM ID: ${itemId}\n\n${reportedLocationLine(location,details)}Location: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nThe other reporter's contact details remain private.`};
 }
 
-export function foundCandidateEmail(item,location='',details='') {
-  const name=safeItemName(item);
+export function foundCandidateEmail(item,location='',details='',reportId) {
+  const name=safeItemName(item),itemId=shortItemId(reportId);
   return {subject:`ItemTrace: a possible found item for ${name}`,
-    text:`A newly reported found item may be similar to your lost ${name}. A reviewer has not approved a match. Browse the public item list for details: ${PUBLIC_BOARD_URL}\n\n${reportedLocationLine(location,details)}The other reporter's contact details remain private.`};
+    text:`A newly reported found item may be similar to your lost ${name}. A reviewer has not approved a match. Browse the public item list for details: ${PUBLIC_BOARD_URL}\n\nITEM ID: ${itemId}\n\n${reportedLocationLine(location,details)}The other reporter's contact details remain private.`};
 }
 
-export function thankYouEmail(item,message) {
-  const name=safeItemName(item);
+export function thankYouEmail(item,message,reportId) {
+  const name=safeItemName(item),itemId=shortItemId(reportId);
   return {subject:`ItemTrace: a thank-you for finding ${name}`,
-    text:`The owner of the ${name} left this message after pickup:\n\n${message}\n\nThank you for helping return a lost item. Contact details remain private.`};
+    text:`The owner of the ${name} left this message after pickup:\n\nITEM ID: ${itemId}\n\n${message}\n\nThank you for helping return a lost item. Contact details remain private.`};
 }
 
 export async function sendRecordedEmail({db,apiKey,eventKey,kind,reportId=null,to,subject,text,fetcher=fetch}) {

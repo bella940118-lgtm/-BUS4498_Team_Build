@@ -3,14 +3,16 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {approvedMatchEmail,approvedFinderEmail,claimConfirmationEmail,foundCandidateEmail,thankYouEmail,notificationHtml,safeItemName,sendRecordedEmail} from '../supabase/functions/itemtrace-agent/email.mjs';
 
+const foundId='4ce725e1-3b7e-4970-9def-7e364513f77a';
+
 test('all notification HTML uses the email-safe ItemTrace design while text stays intact',async()=>{
   const desk={location:'Cal Poly Lost & Found, Building 70',phone:'805-756-5555',hours:'Monday–Friday, 7:30 AM – 4:30 PM'};
   const messages=[
-    ['match_approved',approvedMatchEmail('red backpack',desk)],
-    ['match_approved',approvedFinderEmail('red backpack',desk)],
-    ['found_candidate',foundCandidateEmail('red backpack')],
-    ['claim_confirmation',claimConfirmationEmail('red backpack','4ce725e1-3b7e-4970-9def-7e364513f77a',desk)],
-    ['thank_you',thankYouEmail('red backpack','Thank you for returning it!')],
+    ['match_approved',approvedMatchEmail('red backpack',desk,'reviewer','','',foundId)],
+    ['match_approved',approvedFinderEmail('red backpack',desk,'reviewer','','',foundId)],
+    ['found_candidate',foundCandidateEmail('red backpack','','',foundId)],
+    ['claim_confirmation',claimConfirmationEmail('red backpack',foundId,desk)],
+    ['thank_you',thankYouEmail('red backpack','Thank you for returning it!',foundId)],
   ];
   for (const [kind,message] of messages) {
     const originalText=message.text;
@@ -21,6 +23,9 @@ test('all notification HTML uses the email-safe ItemTrace design while text stay
     assert.match(html,/background:#F2F2F2/);
     assert.match(html,/max-width:600px/);
     assert.match(html,/background:#E8F2EC/);
+    assert.match(message.text,/ITEM ID: IT-4CE725E1/);
+    assert.match(html,/font-family:ui-monospace[^>]*font-size:32px[^>]*>IT-4CE725E1/);
+    assert.match(html,/font-size:24px[^>]*>red backpack/);
     assert.match(html,/href="https:\/\/bella940118-lgtm\.github\.io\/-BUS4498_Team_Build\/browse\.html"/);
     assert.match(html,/Building 70/);
     assert.match(html,/805-756-5555/);
@@ -32,6 +37,14 @@ test('all notification HTML uses the email-safe ItemTrace design while text stay
   }
   const claimHtml=notificationHtml({kind:'claim_confirmation',...messages[3][1]});
   assert.match(claimHtml,/font-family:ui-monospace[^>]*font-size:32px[^>]*>IT-4CE725E1/);
+  for (const index of [0,1]) {
+    assert.match(messages[index][1].text,/item ID [A-Z0-9-]+ (?:AND |and )(?:your |a )student ID/i);
+    assert.match(messages[index][1].text,/Building 70/);
+    assert.match(messages[index][1].text,/805-756-5555/);
+    assert.match(messages[index][1].text,/7:30 AM/);
+  }
+  assert.match(messages[3][1].text,/Bring this item ID AND your student ID/);
+  assert.match(messages[3][1].text,/Building 70[\s\S]*805-756-5555[\s\S]*7:30 AM/);
   const thankYouHtml=notificationHtml({kind:'thank_you',...messages[4][1]});
   assert.match(thankYouHtml,/Thank you for returning it!/);
   assert.doesNotMatch(thankYouHtml,/finding red backpack<\/div>/);
@@ -66,8 +79,8 @@ test('notification emails include interior details only when supplied and keep c
   const location='Robert E. Kennedy Library',details='2nd floor, Room 204';
   const id='4ce725e1-3b7e-4970-9def-7e364513f77a';
   for (const message of [claimConfirmationEmail('backpack',id,desk,location,details),
-    approvedMatchEmail('backpack',desk,'reviewer',location,details),
-    foundCandidateEmail('backpack',location,details)]) {
+    approvedMatchEmail('backpack',desk,'reviewer',location,details,id),
+    foundCandidateEmail('backpack',location,details,id)]) {
     assert.match(message.text,/Robert E\. Kennedy Library — 2nd floor, Room 204/);
     assert.doesNotMatch(message.text,/reporter@example\.edu/);
   }
@@ -129,7 +142,7 @@ test('missing secret leaves a pending failure and all message templates protect 
   assert.equal(result.status,'pending');
   assert.match(db.row.last_error,/RESEND_API_KEY/);
   const desk={location:'Building 70',hours:'Monday–Friday',phone:'805-756-5555'};
-  const templates=[approvedMatchEmail('wallet',desk),foundCandidateEmail('wallet'),thankYouEmail('wallet','Thank you!')];
+  const templates=[approvedMatchEmail('wallet',desk,'reviewer','','',foundId),foundCandidateEmail('wallet','','',foundId),thankYouEmail('wallet','Thank you!',foundId)];
   assert.ok(templates.every(item=>!item.text.includes('finder@example.edu')&&!item.text.includes('owner@example.edu')));
   assert.match(templates[0].text,/student ID or government ID/);
   assert.match(templates[1].text,/reviewer has not approved/);

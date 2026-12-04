@@ -155,7 +155,7 @@ test('agent and reviewer approvals use two private email notices and require bot
   assert.match(edge,/\['found',found,approvedFinderEmail/);
   assert.match(edge,/outcomes\.every\(delivery=>delivery\.status==='sent'\)/);
   const desk={location:'Building 70',hours:'Monday–Friday',phone:'805-756-5555'};
-  for (const mail of [approvedMatchEmail('backpack',desk,'agent'),approvedFinderEmail('backpack',desk,'reviewer')]) {
+  for (const mail of [approvedMatchEmail('backpack',desk,'agent','','', '4ce725e1-3b7e-4970-9def-7e364513f77a'),approvedFinderEmail('backpack',desk,'reviewer','','','4ce725e1-3b7e-4970-9def-7e364513f77a')]) {
     assert.match(mail.text,/ID|ownership/i);
     assert.doesNotMatch(mail.text,/@/);
   }
