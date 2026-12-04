@@ -17,7 +17,7 @@ let currentAccountKey = null;
 let currentAccountEmail = '';
 let accountVersion = 0;
 
-const details = { needs_review:'A reviewer will ask for these corrections before processing:',
+const details = { needs_review:'A reviewer requested follow-up. Read the request below and send a correction when ready:',
   waiting_paused:'Intake succeeded. No standardization or search runs while paused.',
   waiting_matching:'Validation and standardization finished. Candidate search waits for the matching switch.',
   no_match_found:'No candidate met the matching rules.',
@@ -82,6 +82,47 @@ function showFieldErrors(reasons) {
   return list;
 }
 
+function correctionInput(label, name, value, type = 'text') {
+  const wrapper = document.createElement('label'); wrapper.className = 'field-label'; wrapper.textContent = label;
+  const input = type === 'textarea' ? document.createElement('textarea') : document.createElement('input');
+  input.className = 'field-control'; input.name = name; input.value = String(value || '');
+  if (type === 'textarea') input.rows = 3; else input.type = type;
+  wrapper.append(input); return wrapper;
+}
+
+function appendClarification(row, report) {
+  if (!report.clarification) return;
+  const box = document.createElement('div'); box.className = 'mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3';
+  const heading = document.createElement('strong'); heading.textContent = 'Reviewer request';
+  const reason = document.createElement('p'); reason.className = 'mt-1'; reason.textContent = report.clarification.reason || 'The reviewer needs more information.';
+  box.append(heading,reason);
+  if (report.clarification.correction) {
+    const pending = document.createElement('p'); pending.className = 'mt-2 text-sm'; pending.textContent = 'Your additional information was submitted and is waiting for reviewer review.';
+    box.append(pending);
+    row.append(box); return;
+  }
+  const open = document.createElement('button'); open.type = 'button'; open.className = 'secondary-button mt-3'; open.textContent = 'Provide more information';
+  const form = document.createElement('form'); form.className = 'mt-4 grid gap-3'; form.hidden = true;
+  form.append(correctionInput('Item type','item_type',report.item_type),correctionInput('Description','description',report.description,'textarea'),
+    correctionInput('Location','location',report.location),correctionInput('Date','occurred_on',report.occurred_on,'date'),correctionInput('Approximate time','occurred_at',report.occurred_at,'time'));
+  form.append(correctionInput('Optional note','student_note','', 'textarea'));
+  const actions = document.createElement('div'); actions.className = 'flex flex-wrap gap-2';
+  const submit = document.createElement('button'); submit.type='submit'; submit.className='primary-button'; submit.textContent='Send to reviewer';
+  const message = document.createElement('p'); message.className='status-message'; message.setAttribute('role','status');
+  actions.append(submit); form.append(actions,message);
+  open.addEventListener('click',()=>{form.hidden=false;open.hidden=true;});
+  form.addEventListener('submit',async event=>{
+    event.preventDefault(); submit.disabled=true; message.textContent='Sending…';
+    const values=Object.fromEntries(new FormData(form));
+    try {
+      await callAgent('submit_report_correction',{report_id:report.report_id,fields:{item_type:values.item_type,description:values.description,location:values.location,occurred_on:values.occurred_on,occurred_at:values.occurred_at},student_note:values.student_note});
+      message.textContent='Sent. Your report will remain waiting until a reviewer checks the correction.';
+      await loadMyReports();
+    } catch (error) { message.textContent=`Could not send correction: ${error.message}`; submit.disabled=false; }
+  });
+  box.append(open,form); row.append(box);
+}
+
 async function loadMyReports(expectedAccountVersion = accountVersion) {
   if (expectedAccountVersion !== accountVersion) return;
   const data = await callAgent('get_my_reports');
@@ -93,7 +134,7 @@ async function loadMyReports(expectedAccountVersion = accountVersion) {
     const heading = document.createElement('strong'); heading.textContent = `${item.item_type || 'Item'} · ${item.report_type}`;
     const code = document.createElement('code'); code.className = 'block font-mono text-xs'; code.textContent = displayReportId(item.report_id);
     const state = document.createElement('span'); state.className = statusBadgeClass(item.status); state.textContent = displayStatus(item.status);
-    row.append(heading,code,state); myReports.append(row);
+    row.append(heading,code,state); appendClarification(row,item); myReports.append(row);
   }
 }
 
@@ -199,7 +240,7 @@ form.addEventListener('submit',async event => {
       result.append(desk);
     }
     if (data.status==='needs_review') result.append(showFieldErrors(data.reasons));
-    if (data.standardized) { const row=document.createElement('p'); row.textContent=`Standard category: ${data.standardized.category}; colours: ${data.standardized.colours.join(', ') || 'not stated'}.`; result.append(row); }
+    if (data.standardized) { const row=document.createElement('p'); row.textContent=`Standard category: ${data.standardized.category==='other' ? 'Other' : data.standardized.category}; colours: ${data.standardized.colours.join(', ') || 'not stated'}.`; result.append(row); }
     if (data.retrieval) { const row=document.createElement('p'); row.textContent=`${data.retrieval.result_count} candidate report(s) retrieved.`; result.append(row); }
     const refresh = document.createElement('button'); refresh.type='button'; refresh.textContent='Refresh this status';
     refresh.addEventListener('click',async () => {
@@ -209,6 +250,9 @@ form.addEventListener('submit',async event => {
         badge.textContent = displayStatus(latest.status);
         code.textContent = `Status: ${displayStatus(latest.status)}`;
         detail.textContent = details[latest.status] || '';
+        const oldClarification = result.querySelector('.mt-3.rounded-lg.border-amber-200');
+        if (oldClarification) oldClarification.remove();
+        if (latest.clarification) appendClarification(result,{...latest.report,report_id:latest.report_id,clarification:latest.clarification});
         await loadMyReports();
       } catch (error) { detail.textContent = `Could not refresh: ${error.message}`; }
     });

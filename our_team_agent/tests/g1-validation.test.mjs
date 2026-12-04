@@ -12,6 +12,16 @@ test('complete report is valid and submitted details stay intact', () => {
   assert.equal(result.report.description, complete.description);
 });
 
+test('Other is a valid explicit category and keeps the reporter’s own words', () => {
+  const input={...complete,category:'other',item_type:'tote/cloth bag',description:'Blue cotton tote with sun patch'};
+  const result=validateReport(input);
+  assert.equal(result.status,'valid');
+  assert.equal(result.report.category,'other');
+  assert.equal(result.report.item_type,input.item_type);
+  assert.equal(result.report.description,input.description);
+  assert.equal(validateReport({...input,category:'unlisted'}).status,'needs_review');
+});
+
 test('missing date and email are held with separate reasons', () => {
   const result = validateReport({ ...complete, occurred_on: '', contact_value: '' });
   assert.equal(result.status, 'needs_review');

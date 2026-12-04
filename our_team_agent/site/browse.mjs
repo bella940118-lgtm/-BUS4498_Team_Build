@@ -89,7 +89,7 @@ function makeCard(item) {
   const state=makeText('span',displayStatus(item.status),statusBadgeClass(item.status));
   top.append(type,state);
   const title=makeText('h3',item.item_type);
-  const category=makeText('p',item.category,'board-category');
+  const category=makeText('p',item.category==='other' ? 'Other' : item.category,'board-category');
   const tags=document.createElement('div');tags.className='board-tags';
   for (const tag of item.tags||[]) tags.append(makeText('span',`${tag.value} · ${tag.source==='ai'?'AI':'User'}`,'board-tag'));
   const meta=document.createElement('dl');meta.className='board-meta';

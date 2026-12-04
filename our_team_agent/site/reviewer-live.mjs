@@ -1,10 +1,15 @@
 import { ITEMTRACE_SUPABASE_URL, ITEMTRACE_PUBLISHABLE_KEY } from './itemtrace-config.mjs';
 import { countReportStats, displayReportId, displayStatus, statusBadgeClass } from './display.mjs';
+import { normalizeReviewerSettings } from './reviewer-settings.mjs';
 
 const loginStatus = document.querySelector('#login-status');
 const saveStatus = document.querySelector('#save-status');
 const reviewQueue = document.querySelector('#review-queue');
 const reviewQueueStatus = document.querySelector('#review-queue-status');
+const clarificationQueue = document.querySelector('#clarification-queue');
+const clarificationQueueStatus = document.querySelector('#clarification-queue-status');
+const autoQueue = document.querySelector('#auto-queue');
+const autoQueueStatus = document.querySelector('#auto-queue-status');
 const reportQueue = document.querySelector('#report-queue');
 const reportQueueStatus = document.querySelector('#report-queue-status');
 const loadMoreReports = document.querySelector('#load-more-reports');
@@ -37,14 +42,17 @@ async function callAgent(action, fields = {}) {
 
 async function refresh() {
   const response = await callAgent('get_settings');
-  current = response.settings;
-  document.querySelector('#controls').hidden = false;
+  current = normalizeReviewerSettings(response.settings);
   document.querySelector('#paused').checked = current.paused.enabled;
   document.querySelector('#matching-enabled').checked = current.matching_enabled.enabled;
   document.querySelector('#candidate-limit').value = current.candidate_limit.number_value;
   document.querySelector('#review-threshold').value = Number(current.review_threshold.decimal_value).toFixed(3);
+  document.querySelector('#auto-approve-threshold').value = Number(current.auto_approve_threshold.decimal_value).toFixed(3);
   document.querySelector('#current-state').textContent = current.paused.enabled ? 'Paused: reports are saved; downstream processing waits.' : current.matching_enabled.enabled ? 'Running: standardization and candidate search are enabled.' : 'Standardization runs; candidate search is off.';
+  document.querySelector('#controls').hidden = false;
+  await refreshAutoQueue();
   await refreshReviewQueue();
+  await refreshClarificationQueue();
   await refreshClaimableCases();
   await refreshEmailQueue();
   await refreshReportQueue();
@@ -99,13 +107,26 @@ function renderReport(item) {
   for (const step of item.status_history || []) {
     const row = document.createElement('li');
     const from = step.from_status ? `${displayStatus(step.from_status)} → ` : '';
-    row.textContent = `${from}${displayStatus(step.to_status)} · ${new Date(step.changed_at).toLocaleString()}`;
+    const actor=step.actor_type==='agent'?' · approved by agent':step.actor_type==='reviewer'?' · reviewer decision':'';
+    const detail=step.details?.decision==='auto_approval_reversed'?` · Reversed: ${step.details.reason}`:
+      step.details?.decision==='auto_approved'?` · Score ${Number(step.details.score).toFixed(2)}; category, color, item wording, location, date and labels matched`:'';
+    row.textContent = `${from}${displayStatus(step.to_status)} · ${new Date(step.changed_at).toLocaleString()}${actor}${detail}`;
     history.append(row);
   }
   if (!history.children.length) { const row=document.createElement('li'); row.textContent='No earlier transition recorded'; history.append(row); }
+  const auditTitle = document.createElement('h4');
+  auditTitle.className = 'border-t border-stone-200 pt-3 text-xs font-bold uppercase tracking-wide text-stone-600';
+  auditTitle.textContent = 'Correction and reviewer audit';
+  const audit = document.createElement('ol');
+  for (const event of item.audit || []) {
+    const row = document.createElement('li');
+    row.textContent = `${String(event.event_type || 'event').replaceAll('_',' ')}${event.reason ? ` · ${event.reason}` : ''} · ${new Date(event.created_at).toLocaleString()}`;
+    audit.append(row);
+  }
+  if (!audit.children.length) { const row=document.createElement('li'); row.textContent='No correction or reviewer action recorded'; audit.append(row); }
   card.append(head,code,id,detail,meta,tags);
   if (item.claim) card.append(claim);
-  card.append(historyTitle,history);
+  card.append(historyTitle,history,auditTitle,audit);
   void appendPrivatePhoto(card,item.photo_url);
   return card;
 }
@@ -160,6 +181,9 @@ async function refreshReviewQueue() {
   if (!client || !current) return;
   reviewQueue.textContent = 'Loading pending matches…';
   const response = await callAgent('get_review_queue');
+  const pendingBadge = document.querySelector('#quick-nav-pending');
+  pendingBadge.textContent = response.cases.length >= 50 ? '50+' : String(response.cases.length);
+  pendingBadge.hidden = false;
   reviewQueue.replaceChildren();
   if (!response.cases.length) { reviewQueue.textContent = 'No potential matches are waiting for a reviewer.'; return; }
   for (const item of response.cases) {
@@ -176,6 +200,9 @@ async function refreshReviewQueue() {
     const reportTags=document.createElement('p'); reportTags.textContent=`Report ${tagSummary(item.report?.tags)}`;
     const candidateTags=document.createElement('p'); candidateTags.textContent=`Candidate ${tagSummary(item.candidate?.tags)}`;
     card.append(title,detail,candidate,reportTags,candidateTags,due);
+    card.append(evidenceList('Why the agent did not auto-approve',item.auto_review_reasons?.length?
+      item.auto_review_reasons:item.reversed_at?[`Reviewer reversed the agent approval: ${item.reversal_reason || 'reason recorded in history'}`]:
+      ['This case predates the auto-approval rule; a reviewer must decide.']));
     void appendPrivatePhoto(card,item.report?.photo_url);
     void appendPrivatePhoto(card,item.candidate?.photo_url);
     const ranked = document.createElement('div');
@@ -241,6 +268,86 @@ async function refreshReviewQueue() {
   }
 }
 
+function correctionControl(labelText,name,value,type='text') {
+  const label=document.createElement('label'); label.className='field-label'; label.textContent=labelText;
+  const control=type==='textarea'?document.createElement('textarea'):document.createElement('input');
+  control.className='field-control'; control.name=name; control.value=String(value||'');
+  if (type==='textarea') control.rows=3; else control.type=type;
+  label.append(control); return label;
+}
+
+async function refreshClarificationQueue() {
+  if (!client || !current) return;
+  clarificationQueue.textContent='Loading clarification requests…';
+  const response=await callAgent('get_clarification_queue');
+  clarificationQueue.replaceChildren();
+  if (!response.cases.length) { clarificationQueue.textContent='No reports are waiting for clarification.'; return; }
+  for (const item of response.cases) {
+    const report=item.report || {};
+    const proposed=item.correction?.proposed_fields || {};
+    const card=document.createElement('article'); card.className='queue-card space-y-4';
+    const heading=document.createElement('h3'); heading.textContent=`${report.item_type || 'Item'} · report ${displayReportId(item.report_id)}`;
+    const original=document.createElement('p'); original.textContent=`Current report: ${report.description || 'No description'} · ${report.location || 'Location unknown'} · ${report.occurred_on || 'Date unknown'}`;
+    const reason=document.createElement('p'); reason.className='rounded-lg border border-amber-200 bg-amber-50 p-3'; reason.textContent=`Reviewer request: ${item.decision_reason || 'Additional information is required.'}`;
+    const correctionState=document.createElement('p'); correctionState.textContent=item.correction ? 'Student correction submitted. Check the fields below before resuming.' : 'No student correction has been submitted. You may edit the permitted fields directly.';
+    const form=document.createElement('form'); form.className='grid gap-3';
+    form.append(correctionControl('Item type','item_type',proposed.item_type ?? report.item_type),correctionControl('Description','description',proposed.description ?? report.description,'textarea'),
+      correctionControl('Location','location',proposed.location ?? report.location),correctionControl('Date','occurred_on',proposed.occurred_on ?? report.occurred_on,'date'),correctionControl('Approximate time','occurred_at',proposed.occurred_at ?? report.occurred_at,'time'));
+    const reviewReason=correctionControl('Reviewer action reason','reason','', 'textarea');
+    form.append(reviewReason);
+    const actions=document.createElement('div'); actions.className='flex flex-wrap gap-2';
+    const resume=document.createElement('button'); resume.type='submit'; resume.className='primary-button'; resume.value='resume'; resume.textContent='Save and resume processing';
+    const requestMore=document.createElement('button'); requestMore.type='submit'; requestMore.className='secondary-button'; requestMore.value='request_more'; requestMore.textContent='Request more information';
+    actions.append(resume,requestMore); form.append(actions);
+    const message=document.createElement('p'); message.setAttribute('role','status');
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const decision=event.submitter?.value || 'resume';
+      const values=Object.fromEntries(new FormData(form));
+      if (!values.reason.trim()) { message.textContent='Enter a reason for the reviewer action.'; return; }
+      for (const control of actions.querySelectorAll('button')) control.disabled=true;
+      try {
+        const result=await callAgent('review_report_correction',{report_id:item.report_id,correction_id:item.correction?.id || null,decision,
+          fields:{item_type:values.item_type,description:values.description,location:values.location,occurred_on:values.occurred_on,occurred_at:values.occurred_at},reason:values.reason.trim()});
+        clarificationQueueStatus.textContent=result.message || 'Clarification action recorded.';
+        await refreshClarificationQueue(); await refreshReviewQueue(); await refreshReportQueue();
+      } catch (error) { message.textContent=`Could not save reviewer action: ${error.message}`; for (const control of actions.querySelectorAll('button')) control.disabled=false; }
+    });
+    card.append(heading,original,reason,correctionState,form,message); clarificationQueue.append(card);
+  }
+}
+
+async function refreshAutoQueue() {
+  if (!client || !current) return;
+  autoQueue.textContent='Loading agent decisions…';
+  const response=await callAgent('get_auto_approved_cases');
+  autoQueue.replaceChildren();
+  if (!response.cases.length) {autoQueue.textContent='No active agent-approved matches.';return;}
+  for (const item of response.cases) {
+    const card=document.createElement('article');card.className='queue-card space-y-3';
+    const heading=document.createElement('h3');heading.textContent=`${item.report?.item_type || 'Item'} · ${displayReportId(item.report_id)}`;
+    const detail=document.createElement('p');
+    detail.textContent=`Score ${Number(item.auto_score).toFixed(2)} · ${item.report?.location || 'Location unknown'} · ${item.report?.occurred_on || 'Date unknown'} · ${displayStatus(item.report?.status)}`;
+    const conditions=evidenceList('Conditions passed',[
+      'Same category, color and item wording',`Same location: ${item.report?.location || 'unknown'}`,
+      `Dates ${item.auto_conditions?.days_apart ?? '?'} day(s) apart`,'Matching labels; no AI ambiguity']);
+    const reasonLabel=document.createElement('label');reasonLabel.className='field-label';reasonLabel.textContent='Reason to reverse';
+    const reason=document.createElement('textarea');reason.className='field-control';reason.rows=2;reason.maxLength=1000;
+    reason.placeholder='Explain why this match needs human review';reasonLabel.append(reason);
+    const button=document.createElement('button');button.type='button';button.className='secondary-button';button.textContent='Reverse';
+    const message=document.createElement('p');message.setAttribute('role','status');
+    button.addEventListener('click',async()=>{
+      if (!reason.value.trim()) {message.textContent='Enter a reversal reason first.';return;}
+      button.disabled=true;
+      try {await callAgent('reverse_auto_approval',{case_id:item.id,reason:reason.value.trim()});
+        autoQueueStatus.textContent='Agent approval reversed; pair moved to Needs your review.';
+        await refreshAutoQueue();await refreshReviewQueue();await refreshClaimableCases();await refreshReportQueue();await refreshEmailQueue();
+      } catch(error) {message.textContent=`Could not reverse: ${error.message}`;button.disabled=false;}
+    });
+    card.append(heading,detail,conditions,reasonLabel,button,message);autoQueue.append(card);
+  }
+}
+
 async function refreshClaimableCases() {
   if (!client || !current) return;
   claimQueue.textContent='Loading approved cases…';
@@ -301,7 +408,7 @@ document.querySelector('#login-form').addEventListener('submit', async (event) =
   const { error } = await client.auth.signInWithPassword({ email:values.email, password:values.password });
   if (error) { loginStatus.textContent = error.message; return; }
   try { await refresh(); loginStatus.textContent = 'Signed in as an ItemTrace reviewer.'; document.querySelector('#sign-out').hidden = false; }
-  catch (error) { loginStatus.textContent = error.message; await client.auth.signOut(); }
+  catch (error) { loginStatus.textContent = error.message; current = null; document.querySelector('#controls').hidden = true; await client.auth.signOut(); }
 });
 
 document.querySelector('#save-setting').addEventListener('click', async () => {
@@ -310,6 +417,7 @@ document.querySelector('#save-setting').addEventListener('click', async () => {
   const matching = document.querySelector('#matching-enabled').checked;
   const limit = Number(document.querySelector('#candidate-limit').value);
   const threshold = Number(document.querySelector('#review-threshold').value);
+  const autoThreshold = Number(document.querySelector('#auto-approve-threshold').value);
   const reason = document.querySelector('#reason').value.trim();
   if (!reason) { saveStatus.textContent = 'Enter a reason first.'; return; }
   let change;
@@ -317,6 +425,7 @@ document.querySelector('#save-setting').addEventListener('click', async () => {
   else if (matching !== current.matching_enabled.enabled) change = { key:'matching_enabled', enabled:matching };
   else if (limit !== current.candidate_limit.number_value) change = { key:'candidate_limit', number_value:limit };
   else if (threshold !== Number(current.review_threshold.decimal_value)) change = { key:'review_threshold', decimal_value:threshold };
+  else if (autoThreshold !== Number(current.auto_approve_threshold.decimal_value)) change = { key:'auto_approve_threshold', decimal_value:autoThreshold };
   else { saveStatus.textContent = 'No setting changed.'; return; }
   try {
     const result = await callAgent('change_setting', { ...change, reason });
@@ -341,10 +450,14 @@ document.querySelector('#sign-out').addEventListener('click', async () => {
   document.querySelector('#sign-out').hidden = true;
   loginStatus.textContent = 'Signed out.';
   reviewQueue.textContent = 'Sign in to load the queue.';
+  document.querySelector('#quick-nav-pending').hidden = true;
+  clarificationQueue.textContent = 'Sign in to load clarification requests.';
+  autoQueue.textContent = 'Sign in to load agent decisions.';
   claimQueue.textContent = 'Sign in to load approved cases.';
   emailQueue.textContent = 'Sign in to load pending email.';
   reportQueue.textContent = 'Sign in to load reports.';
   reportQueueStatus.textContent = '';
+  clarificationQueueStatus.textContent = '';
   loadMoreReports.hidden = true;
   for (const id of ['#stat-pending','#stat-today','#stat-matched']) document.querySelector(id).textContent='Sign in';
 });
@@ -352,6 +465,14 @@ document.querySelector('#sign-out').addEventListener('click', async () => {
 document.querySelector('#refresh-review-queue').addEventListener('click', async () => {
   try { await refreshReviewQueue(); await refreshStats(); reviewQueueStatus.textContent = 'Queue refreshed.'; }
   catch (error) { reviewQueueStatus.textContent = `Could not load queue: ${error.message}`; }
+});
+document.querySelector('#refresh-clarification-queue').addEventListener('click', async () => {
+  try { await refreshClarificationQueue(); clarificationQueueStatus.textContent = 'Clarification queue refreshed.'; }
+  catch (error) { clarificationQueueStatus.textContent = `Could not load corrections: ${error.message}`; }
+});
+document.querySelector('#refresh-auto-queue').addEventListener('click',async()=>{
+  try {await refreshAutoQueue();autoQueueStatus.textContent='Agent decisions refreshed.';}
+  catch(error){autoQueueStatus.textContent=`Could not load agent decisions: ${error.message}`;}
 });
 document.querySelector('#refresh-claim-queue').addEventListener('click',async()=>{
   try {await refreshClaimableCases();await refreshStats();claimQueueStatus.textContent='Approved cases refreshed.';}

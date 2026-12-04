@@ -65,6 +65,17 @@ test('local Save Report flow crosses HTTP, pause, resume, standardization, and r
     assert.equal(score.ranked[0].rule_version, 'g3-1');
     const noCandidate = await post('/api/report', { report:{ ...report, item_type:'keys' }, client_request_id:'flow-4' });
     assert.equal(noCandidate.status, 'no_match_found');
+    const otherLost = await post('/api/report', { report:{ ...report,category:'other',item_type:'tote/cloth bag',description:'Blue cotton tote with sun patch' }, client_request_id:'flow-other-lost' });
+    assert.equal(otherLost.standardized.category,'other');
+    assert.equal(otherLost.standardized.original.item_type,'tote/cloth bag');
+    assert.equal(otherLost.standardized.original.description,'Blue cotton tote with sun patch');
+    const otherFound = await post('/api/report', { report:{ ...report,report_type:'found',category:'other',item_type:'cloth carryall',description:'Blue cotton tote with sun patch' }, client_request_id:'flow-other-found' });
+    assert.equal(otherFound.status,'awaiting_analysis');
+    assert.equal(otherFound.standardized.category,'other');
+    assert.equal(otherFound.retrieval.result_count,1);
+    const otherScore=await fetch(`${base}/api/score-preview?id=${otherFound.report_id}`).then(r=>r.json());
+    assert.equal(otherScore.status,'awaiting_review');
+    assert.equal(otherScore.strongest_report_id,otherLost.report_id);
   } finally {
     server.kill();
   }
