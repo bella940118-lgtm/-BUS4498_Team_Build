@@ -11,10 +11,20 @@ export function shortItemId(reportId) {
   return `IT-${String(reportId || '').slice(0,8).toUpperCase()}`;
 }
 
-export function claimConfirmationEmail(item,reportId,desk) {
+function reportedLocationLine(location, details) {
+  const interior=String(details || '').trim();
+  if (!interior) return '';
+  const clean=value=>String(value || '').replace(/[\r\n\t]+/g,' ')
+    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g,'[contact removed]')
+    .replace(/(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g,'[contact removed]')
+    .trim().slice(0,240);
+  return `Reported item location: ${clean(location)} — ${clean(interior)}\n`;
+}
+
+export function claimConfirmationEmail(item,reportId,desk,location='',details='') {
   const name=safeItemName(item),itemId=shortItemId(reportId);
   return {subject:`ItemTrace: claim confirmation for ${itemId}`,
-    text:`Your ${name} is being held at the Lost & Found Center.\n\nITEM ID: ${itemId}\n\nBring this item ID AND your student ID to collect it. Staff will verify ownership in person.\n\nDesk address: ${desk.location}\nPhone: ${desk.phone}\nHours: ${desk.hours}\n\nThe finder's and other reporters' contact details remain private.`};
+    text:`Your ${name} is being held at the Lost & Found Center.\n\nITEM ID: ${itemId}\n\n${reportedLocationLine(location,details)}Bring this item ID AND your student ID to collect it. Staff will verify ownership in person.\n\nDesk address: ${desk.location}\nPhone: ${desk.phone}\nHours: ${desk.hours}\n\nThe finder's and other reporters' contact details remain private.`};
 }
 
 export function claimConfirmationHtml(text) {
@@ -23,22 +33,22 @@ export function claimConfirmationHtml(text) {
   return `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#154734;max-width:560px">${itemId ? `<p style="font-size:14px;font-weight:700">Bring this item ID to the desk</p><p style="font-size:32px;font-weight:800;letter-spacing:.06em;margin:8px 0 20px">${itemId}</p>` : ''}<p>${escape(text).replace(/\n/g,'<br>')}</p></div>`;
 }
 
-export function approvedMatchEmail(item,desk,approvedBy='reviewer') {
+export function approvedMatchEmail(item,desk,approvedBy='reviewer',location='',details='') {
   const name=safeItemName(item);
   return {subject:`ItemTrace: possible match for ${name}`,
-    text:`${approvedBy==='agent'?'The ItemTrace agent':'A reviewer'} approved a possible match for your ${name}. Please bring your student ID or government ID to the Lost and Found desk to claim the item. Staff will verify ownership in person.\n\nLocation: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nA match is not proof of ownership. The other reporter's contact details remain private.`};
+    text:`${approvedBy==='agent'?'The ItemTrace agent':'A reviewer'} approved a possible match for your ${name}. Please bring your student ID or government ID to the Lost and Found desk to claim the item. Staff will verify ownership in person.\n\n${reportedLocationLine(location,details)}Location: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nA match is not proof of ownership. The other reporter's contact details remain private.`};
 }
 
-export function approvedFinderEmail(item,desk,approvedBy='reviewer') {
+export function approvedFinderEmail(item,desk,approvedBy='reviewer',location='',details='') {
   const name=safeItemName(item);
   return {subject:`ItemTrace: match approved for ${name}`,
-    text:`${approvedBy==='agent'?'The ItemTrace agent':'A reviewer'} approved a possible match for the ${name} you found. The person who reported it lost has been asked to visit the Lost and Found desk with an ID. Staff will verify ownership in person.\n\nLocation: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nThe other reporter's contact details remain private.`};
+    text:`${approvedBy==='agent'?'The ItemTrace agent':'A reviewer'} approved a possible match for the ${name} you found. The person who reported it lost has been asked to visit the Lost and Found desk with an ID. Staff will verify ownership in person.\n\n${reportedLocationLine(location,details)}Location: ${desk.location}\nHours: ${desk.hours}\nPhone: ${desk.phone}\n\nThe other reporter's contact details remain private.`};
 }
 
-export function foundCandidateEmail(item) {
+export function foundCandidateEmail(item,location='',details='') {
   const name=safeItemName(item);
   return {subject:`ItemTrace: a possible found item for ${name}`,
-    text:`A newly reported found item may be similar to your lost ${name}. A reviewer has not approved a match. Browse the public item list for details: ${PUBLIC_BOARD_URL}\n\nThe other reporter's contact details remain private.`};
+    text:`A newly reported found item may be similar to your lost ${name}. A reviewer has not approved a match. Browse the public item list for details: ${PUBLIC_BOARD_URL}\n\n${reportedLocationLine(location,details)}The other reporter's contact details remain private.`};
 }
 
 export function thankYouEmail(item,message) {

@@ -24,6 +24,14 @@ test('Edge T4 scores Other lost and found reports by the existing rules', async 
   assert.equal(result.model_used,false);
 });
 
+test('interior location details never change building-level match scoring', async () => {
+  const baseline=await analyzeCandidates({standardized:standard,retrieval:{query_status:'succeeded',candidates:[candidate]}},0.3);
+  const withDetails=await analyzeCandidates({standardized:{...standard,location_details:'Room 204'},
+    retrieval:{query_status:'succeeded',candidates:[{...candidate,location_details:'near the restrooms'}]}},0.3);
+  assert.equal(withDetails.scores[0].score,baseline.scores[0].score);
+  assert.deepEqual(withDetails.scores[0].unknowns,baseline.scores[0].unknowns);
+});
+
 test('Edge T4 grants a one-day gap near-full credit without a timing unknown', async () => {
   const lost={...standard,category:'other',normalized_description:'Blue canvas tote bag with yellow sun patch',
     colours:['blue'],location:'Kennedy Library',occurred_on:'2026-12-02'};

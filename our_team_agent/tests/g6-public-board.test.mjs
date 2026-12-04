@@ -3,21 +3,35 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {publicBoardItem} from '../supabase/functions/itemtrace-agent/public-board.mjs';
 import {boardOptions,filterBoardItems} from '../site/browse-data.mjs';
+import {displayLocation} from '../site/display.mjs';
 
 test('public board projects only item fields and hides contact details', () => {
   const row={id:'4ce725e1-3b7e-4970-9def-7e364513f77a',report_type:'found',item_type:'backpack',
-    location:'Library entrance',occurred_on:'2026-12-03',occurred_at:'12:30',status:'no_match_found',
+    location:'Library entrance',location_details:'2nd floor, Room 204',occurred_on:'2026-12-03',occurred_at:'12:30',status:'no_match_found',
     created_at:'2026-12-03T20:30:00Z',category:'bags',photo_url:'itemtrace-photos/private/image.png',
     contact_value:'student@example.edu',owner_id:'private-owner',description:'private description',
     tags:[{source:'user',kind:'feature',value:'red zipper'},{source:'ai',kind:'color',value:'red'},
       {source:'user',kind:'feature',value:'email student@example.edu'}]};
   const item=publicBoardItem(row,'https://example.test/signed-photo');
   assert.equal(item.category,'bags');
+  assert.equal(displayLocation(item.location,item.location_details),'Library entrance — 2nd floor, Room 204');
   assert.equal(item.photo_url,'https://example.test/signed-photo');
   assert.equal(item.tags[0].value,'red zipper');
   assert.equal(item.tags[1].source,'ai');
   assert.doesNotMatch(JSON.stringify(item),/student@example.edu|private-owner|private description|itemtrace-photos/);
   assert.equal('contact_value' in item,false);
+});
+
+test('location details display on board, reviewer cases, and claim dialog without changing location filters', async () => {
+  const board=await readFile(new URL('../site/browse.mjs',import.meta.url),'utf8');
+  const reviewer=await readFile(new URL('../site/reviewer-live.mjs',import.meta.url),'utf8');
+  const edge=await readFile(new URL('../supabase/functions/itemtrace-agent/index.ts',import.meta.url),'utf8');
+  assert.equal(displayLocation('Kennedy Library',''),'Kennedy Library');
+  assert.match(board,/displayLocation\(item\.location,item\.location_details\)/);
+  assert.match(reviewer,/displayLocation\(item\.report\?\.location,item\.report\?\.location_details\)/);
+  assert.match(edge,/description,location,location_details,occurred_on,occurred_at,standardized,status,photo_url,tags/);
+  const rows=[{location:'Kennedy Library',location_details:'Room 204'}];
+  assert.deepEqual(boardOptions(rows,'location'),['Kennedy Library']);
 });
 
 test('public read action runs before authentication and selects no contact columns', async () => {

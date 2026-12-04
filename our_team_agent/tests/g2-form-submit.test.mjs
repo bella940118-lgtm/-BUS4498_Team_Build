@@ -29,6 +29,7 @@ test('signed-in Save report submits plain-text Location with no campus map loade
     globalThis.FormData = class { constructor(form){this.form=form} *[Symbol.iterator](){
       if (this.form===nodes['#report-form']) {yield ['report_type','lost'];yield ['category','other'];yield ['item_type','tote/cloth bag'];
         yield ['description','Blue cotton tote with sun patch'];yield ['location','Library entrance'];
+        yield ['location_details','2nd floor, Room 204, near the restrooms'];
         yield ['contact_method','email'];yield ['contact_value',contact.value];}
     }};
     Object.defineProperty(globalThis,'crypto',{configurable:true,value:{getRandomValues(bytes){bytes.fill(7);return bytes}}});
@@ -48,6 +49,7 @@ test('signed-in Save report submits plain-text Location with no campus map loade
     assert.equal(sent.body.report.item_type,'tote/cloth bag');
     assert.equal(sent.body.report.description,'Blue cotton tote with sun patch');
     assert.equal(sent.body.report.location,'Library entrance');
+    assert.equal(sent.body.report.location_details,'2nd floor, Room 204, near the restrooms');
     assert.match(sent.body.client_request_id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.equal(sent.body.report.contact_value,'student@example.edu');
     assert.ok(nodes['#report-form'].resetCount > 0);

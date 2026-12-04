@@ -1,4 +1,4 @@
-import { countReportStats, displayReportId, displayStatus, statusBadgeClass } from './display.mjs';
+import { countReportStats, displayLocation, displayReportId, displayStatus, statusBadgeClass } from './display.mjs';
 
 const queue = document.querySelector('#queue');
 const settingsPanel = document.querySelector('#settings');
@@ -25,7 +25,7 @@ function renderReports() {
     badge.textContent = displayStatus(item.status);
     const code = document.createElement('code'); code.className = 'block rounded bg-stone-100 px-2 py-1 font-mono text-xs'; code.textContent = `Status: ${displayStatus(item.status)}`;
     const id = document.createElement('p'); id.textContent = `Report ${displayReportId(item.report_id)}`;
-    const info = document.createElement('p'); info.textContent = `${item.report.location || 'Location unknown'} · ${item.report.occurred_on || 'Date unknown'}`;
+    const info = document.createElement('p'); info.textContent = `${displayLocation(item.report.location,item.report.location_details) || 'Location unknown'} · ${item.report.occurred_on || 'Date unknown'}`;
     const meta = document.createElement('p'); meta.textContent = `Category: ${item.category || 'not standardized'} · candidates: ${item.candidate_count}`;
     const history = document.createElement('ol'); history.className = 'border-t border-stone-200 pt-3 text-sm';
     for (const step of item.status_history || []) { const row = document.createElement('li'); row.textContent = `${displayStatus(step.status)} · ${new Date(step.at).toLocaleString()}`; history.append(row); }

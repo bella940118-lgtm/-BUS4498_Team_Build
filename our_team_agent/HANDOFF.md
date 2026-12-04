@@ -6,6 +6,14 @@ Owner: Alyssa Lu
 
 G2 acceptance passed. G3 matching and reviewer controls, G4 photo tags and pickup, G6 public browsing, and the public claim flow are deployed. The student site is published at https://bella940118-lgtm.github.io/-BUS4498_Team_Build/. Resend delivery for approved matches, public claims, new Found candidates, and optional pickup thank-you messages is implemented with private receipts and a reviewer retry queue. The historical sections below record the state at each earlier milestone; use the current section immediately below for the latest status.
 
+## Optional interior location details — December 4, 2026
+
+- The student report form now has an optional **Location details** field for a floor, room, or nearby landmark. The map picker still writes only the main **Location** field. Empty details remain valid.
+- Migration `20261204185517_location_details.sql` adds `itemtrace_reports.location_details` as a bounded text field with an empty default and updates the intake RPC. The migration is applied in project `vymksytzzgoxonfvvgzj` under the matching version; all 29 reports present during verification had blank details. A transaction saved a report with `Robert E. Kennedy Library` and `2nd floor, Room 204`, verified both fields, and rolled back; no test report remained.
+- The public board, claim dialog, reviewer cases, All reports, and preview reviewer display `Location — details` when details exist. Building filters still use the main location. Public projection redacts contact-like text in details. Claim confirmation, approved-match, and newly Found notice emails include the combined reported location when details exist; old emails without details retain their existing text for delivery retry compatibility.
+- T3/T4 and auto-approval still compare only the main building-level `location`; missing or different interior details do not change the score or approval gate. The Edge Function was redeployed; a live unauthenticated board call returned 28 valid reports with `location_details` present and no contact fields.
+- Tests: `node --test tests/*.test.mjs` **75 passed, 0 failed**. Added checks for optional saving, board and reviewer display, email text, map field isolation, and unchanged T4 scoring. No live email was sent for this feature.
+
 ## Public board claim expansion — December 4, 2026
 
 - Every valid Found card now offers **This is mine** unless it is already `claim_pending_pickup` or `claimed`; those cards show **Claimed** instead. Lost cards never offer the action. The dialog shows the signed item photo when available, item type, short `IT-…` ID, location, date, the question **Is this your item?**, a required claimant email, and live Building 70 desk address, phone, and hours. Closing the dialog sends no claim request; manual off-campus and ordinary browsing behavior are unchanged.

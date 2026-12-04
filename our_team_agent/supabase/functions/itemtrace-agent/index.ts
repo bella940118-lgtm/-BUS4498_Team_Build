@@ -15,6 +15,7 @@ function validateReport(input: Record<string, unknown> | undefined) {
     report_type: clean(input?.report_type).toLowerCase(), item_type: clean(input?.item_type),
     category: clean(input?.category).toLowerCase(),
     description: clean(input?.description), location: clean(input?.location),
+    location_details: clean(input?.location_details),
     occurred_on: clean(input?.occurred_on), occurred_at: clean(input?.occurred_at),
     contact_method: clean(input?.contact_method).toLowerCase(),
     contact_value: clean(input?.contact_value).toLowerCase(), photo_url:clean(input?.photo_url),
@@ -28,6 +29,7 @@ function validateReport(input: Record<string, unknown> | undefined) {
   if (report.item_type.length > 120) errors.item_type = 'Use 120 characters or fewer';
   if (report.description.length > 2000) errors.description = 'Use 2000 characters or fewer';
   if (report.location.length > 240) errors.location = 'Use 240 characters or fewer';
+  if (report.location_details.length > 240) errors.location_details = 'Use 240 characters or fewer';
   if (report.occurred_on) {
     const date = new Date(`${report.occurred_on}T00:00:00Z`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(report.occurred_on) || Number.isNaN(date.getTime()) || date.toISOString().slice(0,10) !== report.occurred_on) errors.occurred_on = 'Enter a real date as YYYY-MM-DD';
@@ -109,12 +111,12 @@ async function loadSettings(db: ReturnType<typeof createClient>) {
 
 async function notifyNewFound(db: ReturnType<typeof createClient>,reportId:string,candidateId:string|null|undefined) {
   if (!candidateId) return;
-  const {data:rows,error}=await db.from('itemtrace_reports').select('id,report_type,item_type,contact_value').in('id',[reportId,candidateId]);
+  const {data:rows,error}=await db.from('itemtrace_reports').select('id,report_type,item_type,location,location_details,contact_value').in('id',[reportId,candidateId]);
   if (error) throw new Error('Could not prepare found-item notice');
   const found=rows?.find(row=>row.id===reportId && row.report_type==='found');
   const lost=rows?.find(row=>row.id===candidateId && row.report_type==='lost');
   if (!found || !lost) return;
-  const mail=foundCandidateEmail(lost.item_type);
+  const mail=foundCandidateEmail(lost.item_type,found.location,found.location_details);
   await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`found-candidate:${reportId}:${candidateId}`,
     kind:'found_candidate',reportId,to:lost.contact_value,...mail});
 }
@@ -122,7 +124,7 @@ async function notifyNewFound(db: ReturnType<typeof createClient>,reportId:strin
 async function notifyApprovedMatch(db: ReturnType<typeof createClient>,caseId:string) {
   const {data:review,error}=await db.from('itemtrace_review_cases').select('id,report_id,candidate_id,recipient_report_id,status,approval_source,approval_round').eq('id',caseId).single();
   if (error || !review || review.status!=='approved' || !review.recipient_report_id) throw new Error('Approved match unavailable');
-  const {data:recipients,error:recipientError}=await db.from('itemtrace_reports').select('id,item_type,contact_value,report_type').in('id',[review.report_id,review.candidate_id]);
+  const {data:recipients,error:recipientError}=await db.from('itemtrace_reports').select('id,item_type,location,location_details,contact_value,report_type').in('id',[review.report_id,review.candidate_id]);
   const lost=recipients?.find(row=>row.report_type==='lost');
   const found=recipients?.find(row=>row.report_type==='found');
   if (recipientError || !lost || !found || lost.id!==review.recipient_report_id) throw new Error('Approved recipients unavailable');
@@ -130,8 +132,8 @@ async function notifyApprovedMatch(db: ReturnType<typeof createClient>,caseId:st
   const key=`match-approved:${caseId}:round${review.approval_round}`;
   const outcomes=[];
   for (const [role,recipient,mail] of [
-    ['lost',lost,approvedMatchEmail(lost.item_type,desk,review.approval_source)],
-    ['found',found,approvedFinderEmail(found.item_type,desk,review.approval_source)],
+    ['lost',lost,approvedMatchEmail(lost.item_type,desk,review.approval_source,found.location,found.location_details)],
+    ['found',found,approvedFinderEmail(found.item_type,desk,review.approval_source,found.location,found.location_details)],
   ] as const) {
     try { outcomes.push(await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`${key}:${role}`,
       kind:'match_approved',reportId:review.report_id,to:recipient.contact_value,...mail})); }
@@ -150,7 +152,10 @@ async function notifyPublicClaim(db: ReturnType<typeof createClient>,claimId:str
     .select('id,report_id,item_type,claimant_email,email_status').eq('id',claimId).single();
   if (error || !claim) throw new Error('Claim confirmation unavailable');
   const desk=await loadDeskInfo(db);
-  const mail=claimConfirmationEmail(claim.item_type,claim.report_id,desk);
+  const {data:claimedReport,error:claimedReportError}=await db.from('itemtrace_reports')
+    .select('location,location_details').eq('id',claim.report_id).single();
+  if (claimedReportError || !claimedReport) throw new Error('Claimed item location unavailable');
+  const mail=claimConfirmationEmail(claim.item_type,claim.report_id,desk,claimedReport.location,claimedReport.location_details);
   const delivery=await sendRecordedEmail({db,apiKey:Deno.env.get('RESEND_API_KEY'),eventKey:`claim-confirmation:${claimId}`,
     kind:'claim_confirmation',reportId:claim.report_id,to:claim.claimant_email,...mail});
   if (delivery.status==='sent' && claim.email_status!=='sent') {
@@ -365,7 +370,7 @@ Deno.serve(async (request) => {
       if (!Number.isInteger(offset) || offset<0 || offset>100000) return answer(400,{ok:false,status:'error',reasons:['Invalid page'],dry_run:false,ms:Math.round(performance.now()-started),usage});
       const db=createClient(projectUrl,key,{auth:{persistSession:false}});
       const {data:rows,error,count}=await db.from('itemtrace_reports')
-        .select('id,report_type,item_type,category,tags,location,occurred_on,occurred_at,status,created_at,photo_url',{count:'exact'})
+        .select('id,report_type,item_type,category,tags,location,location_details,occurred_on,occurred_at,status,created_at,photo_url',{count:'exact'})
         .eq('validation_status','valid').order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+49);
       if (error) throw new Error('Public reports unavailable');
       const items=await Promise.all((rows||[]).map(async row=>{
@@ -408,11 +413,11 @@ Deno.serve(async (request) => {
     }
     if (action === 'get_my_reports') {
       const {data:reports,error} = await db.from('itemtrace_reports')
-        .select('id,report_type,item_type,description,location,occurred_on,occurred_at,status,created_at').eq('owner_id',user.id)
+        .select('id,report_type,item_type,description,location,location_details,occurred_on,occurred_at,status,created_at').eq('owner_id',user.id)
         .order('created_at',{ascending:false}).limit(50);
       if (error) throw new Error('Could not load your reports');
       const detailed = await Promise.all((reports || []).map(async r => ({
-        report_id:r.id,report_type:r.report_type,item_type:r.item_type,description:r.description,location:r.location,
+        report_id:r.id,report_type:r.report_type,item_type:r.item_type,description:r.description,location:r.location,location_details:r.location_details,
         occurred_on:r.occurred_on,occurred_at:r.occurred_at,status:r.status,created_at:r.created_at,
         clarification:await clarificationForReport(db,r.id,r.status),
       })));
@@ -421,12 +426,12 @@ Deno.serve(async (request) => {
     if (action === 'get_report_status') {
       if (typeof body.report_id!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.report_id))
         return answer(400,{ok:false,status:'error',reasons:['Valid report ID required'],dry_run:false,ms:Math.round(performance.now()-started),usage});
-      const {data:report,error} = await db.from('itemtrace_reports').select('id,report_type,item_type,description,location,occurred_on,occurred_at,status')
+      const {data:report,error} = await db.from('itemtrace_reports').select('id,report_type,item_type,description,location,location_details,occurred_on,occurred_at,status')
         .eq('id',body.report_id).eq('owner_id',user.id).maybeSingle();
       if (error) throw new Error('Could not load report status');
       if (!report) return answer(404,{ok:false,status:'error',reasons:['Report not found'],dry_run:false,ms:Math.round(performance.now()-started),usage});
       return answer(200,{ok:true,status:report.status,report_id:report.id,report:{report_type:report.report_type,item_type:report.item_type,
-        description:report.description,location:report.location,occurred_on:report.occurred_on,occurred_at:report.occurred_at},
+        description:report.description,location:report.location,location_details:report.location_details,occurred_on:report.occurred_on,occurred_at:report.occurred_at},
         clarification:await clarificationForReport(db,report.id,report.status),dry_run:false,ms:Math.round(performance.now()-started),usage});
     }
     if (action === 'submit_report_correction') {
@@ -458,7 +463,7 @@ Deno.serve(async (request) => {
       if (!allowed.includes(filter)) return answer(400,{ok:false,status:'error',reasons:['Invalid report status filter'],dry_run:false,ms:Math.round(performance.now()-started),usage});
       const offset = Number(body.offset || 0);
       if (!Number.isInteger(offset) || offset<0 || offset>100000) return answer(400,{ok:false,status:'error',reasons:['Invalid report offset'],dry_run:false,ms:Math.round(performance.now()-started),usage});
-      let query = db.from('itemtrace_reports').select('id,report_type,item_type,description,location,occurred_on,validation_status,validation_errors,status,category,retrieval,created_at,photo_url,tags',{count:'exact'});
+      let query = db.from('itemtrace_reports').select('id,report_type,item_type,description,location,location_details,occurred_on,validation_status,validation_errors,status,category,retrieval,created_at,photo_url,tags',{count:'exact'});
       if (filter!=='all') query = query.eq('status',filter);
       const {data:reports,error,count} = await query.order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+49);
       if (error) throw new Error('Report queue unavailable');
@@ -482,7 +487,7 @@ Deno.serve(async (request) => {
       const auditByReport: Record<string,unknown[]> = {};
       for (const entry of audit || []) (auditByReport[entry.report_id] ||= []).push(entry);
       const items = (reports || []).map(r => ({ report_id:r.id,report_type:r.report_type,item_type:r.item_type,
-        description:r.description,location:r.location,occurred_on:r.occurred_on,validation_status:r.validation_status,
+        description:r.description,location:r.location,location_details:r.location_details,occurred_on:r.occurred_on,validation_status:r.validation_status,
         validation_errors:r.validation_errors,status:r.status,category:r.category,photo_url:r.photo_url,tags:r.tags,
         candidate_count:Number(r.retrieval?.result_count || 0),created_at:r.created_at,status_history:byReport[r.id] || [],audit:auditByReport[r.id] || [],
         claim:claimByReport[r.id]||null,public_claim:publicClaimByReport[r.id]||null }));
@@ -496,7 +501,7 @@ Deno.serve(async (request) => {
       if (error) throw new Error('Clarification queue unavailable');
       const ids=(cases||[]).map(row=>row.report_id);
       const {data:reports,error:reportError}=ids.length?await db.from('itemtrace_reports')
-        .select('id,report_type,item_type,description,location,occurred_on,occurred_at,status,validation_errors,tags,category').in('id',ids):{data:[],error:null};
+        .select('id,report_type,item_type,description,location,location_details,occurred_on,occurred_at,status,validation_errors,tags,category').in('id',ids):{data:[],error:null};
       if (reportError) throw new Error('Clarification reports unavailable');
       const {data:corrections,error:correctionError}=ids.length?await db.from('itemtrace_report_corrections')
         .select('id,report_id,submitted_by,submitted_role,status,proposed_fields,student_note,created_at').in('report_id',ids).eq('status','pending'):{data:[],error:null};
@@ -549,7 +554,7 @@ Deno.serve(async (request) => {
       if (scoreError) throw new Error('Review scores unavailable');
       const reportIds = [...new Set([...(cases || []).flatMap(c => [c.report_id,c.candidate_id]),...(scores || []).map(s => s.candidate_id)])];
       const { data:reports, error:reportError } = reportIds.length ? await db.from('itemtrace_reports')
-        .select('id,report_type,item_type,description,location,occurred_on,occurred_at,standardized,status,photo_url,tags').in('id',reportIds) : {data:[],error:null};
+        .select('id,report_type,item_type,description,location,location_details,occurred_on,occurred_at,standardized,status,photo_url,tags').in('id',reportIds) : {data:[],error:null};
       if (reportError) throw new Error('Review evidence unavailable');
       const byId = Object.fromEntries((reports || []).map(r => [r.id,r]));
       return answer(200,{ok:true,status:'ready',cases:(cases || []).map(c => ({...c,report:byId[c.report_id],candidate:byId[c.candidate_id],
@@ -562,7 +567,7 @@ Deno.serve(async (request) => {
       if (error) throw new Error('Auto-approved cases unavailable');
       const ids=[...new Set((cases||[]).flatMap(c=>[c.report_id,c.candidate_id]))];
       const {data:reports,error:reportError}=ids.length?await db.from('itemtrace_reports')
-        .select('id,item_type,report_type,status,location,occurred_on').in('id',ids):{data:[],error:null};
+        .select('id,item_type,report_type,status,location,location_details,occurred_on').in('id',ids):{data:[],error:null};
       if (reportError) throw new Error('Auto-approved reports unavailable');
       const byId=Object.fromEntries((reports||[]).map(r=>[r.id,r]));
       return answer(200,{ok:true,cases:(cases||[]).filter(c=>['awaiting_notification','notified'].includes(byId[c.report_id]?.status))
@@ -584,7 +589,7 @@ Deno.serve(async (request) => {
       if (error) throw new Error('Auto-approved cases unavailable');
       const ids=[...new Set((cases||[]).flatMap(c=>[c.report_id,c.candidate_id]))];
       const {data:reports,error:reportError}=ids.length?await db.from('itemtrace_reports')
-        .select('id,item_type,report_type,status,location,occurred_on').in('id',ids):{data:[],error:null};
+        .select('id,item_type,report_type,status,location,location_details,occurred_on').in('id',ids):{data:[],error:null};
       if (reportError) throw new Error('Auto-approved reports unavailable');
       const byId=Object.fromEntries((reports||[]).map(r=>[r.id,r]));
       return answer(200,{ok:true,cases:(cases||[]).filter(c=>['awaiting_notification','notified'].includes(byId[c.report_id]?.status))
@@ -622,7 +627,7 @@ Deno.serve(async (request) => {
     }
     if (action === 'get_claimable_cases') {
       const {data:reports,error:reportError}=await db.from('itemtrace_reports')
-        .select('id,item_type').eq('status','notified').order('created_at',{ascending:false}).limit(50);
+        .select('id,item_type,location,location_details').eq('status','notified').order('created_at',{ascending:false}).limit(50);
       if (reportError) throw new Error('Approved report statuses unavailable');
       const ids=(reports||[]).map(row=>row.id);
       const {data:cases,error}=ids.length?await db.from('itemtrace_review_cases')
@@ -630,7 +635,8 @@ Deno.serve(async (request) => {
       if (error) throw new Error('Approved cases unavailable');
       const byId=Object.fromEntries((reports||[]).map(row=>[row.id,row]));
       return answer(200,{ok:true,status:'ready',cases:(cases||[]).sort((a,b)=>String(b.decided_at).localeCompare(String(a.decided_at)))
-        .map(row=>({...row,item_type:byId[row.report_id].item_type})),dry_run:false,ms:Math.round(performance.now()-started),usage});
+        .map(row=>({...row,item_type:byId[row.report_id].item_type,
+          location:byId[row.report_id].location,location_details:byId[row.report_id].location_details})),dry_run:false,ms:Math.round(performance.now()-started),usage});
     }
     if (action === 'mark_claimed') {
       if (typeof body.case_id!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.case_id)

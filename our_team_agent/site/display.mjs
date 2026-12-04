@@ -22,6 +22,12 @@ export function displayReportId(id) {
     ? `IT-${value.slice(0,8).toUpperCase()}` : value;
 }
 
+export function displayLocation(location, details) {
+  const main = String(location || '').trim();
+  const interior = String(details || '').trim();
+  return interior && main ? `${main} — ${interior}` : main || interior;
+}
+
 export function statusBadgeClass(status) {
   const allowed=new Set(Object.keys(statusLabels));
   return `result-badge status-${allowed.has(status) ? status.replaceAll('_','-') : 'unknown'}${['needs_review','waiting_paused'].includes(status) ? ' held' : ''}`;

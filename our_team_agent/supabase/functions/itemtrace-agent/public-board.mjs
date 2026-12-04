@@ -18,6 +18,7 @@ export function publicBoardItem(row,photoSignedUrl=null) {
     category:category || 'Other',
     tags,
     location:safeText(row.location) || 'Location not provided',
+    location_details:safeText(row.location_details),
     occurred_on:row.occurred_on || null,
     occurred_at:row.occurred_at || null,
     status:row.status,

@@ -27,6 +27,19 @@ test('public claim queues a private confirmation with a prominent item ID and de
   assert.ok(!JSON.stringify(sentPayload).includes('finder@example.edu'));
 });
 
+test('notification emails include interior details only when supplied and keep contacts private', () => {
+  const desk={location:'Building 70',phone:'805-756-5555',hours:'Monday–Friday'};
+  const location='Robert E. Kennedy Library',details='2nd floor, Room 204';
+  const id='4ce725e1-3b7e-4970-9def-7e364513f77a';
+  for (const message of [claimConfirmationEmail('backpack',id,desk,location,details),
+    approvedMatchEmail('backpack',desk,'reviewer',location,details),
+    foundCandidateEmail('backpack',location,details)]) {
+    assert.match(message.text,/Robert E\. Kennedy Library — 2nd floor, Room 204/);
+    assert.doesNotMatch(message.text,/reporter@example\.edu/);
+  }
+  assert.doesNotMatch(claimConfirmationEmail('backpack',id,desk,location).text,/Reported item location:/);
+});
+
 function memoryDb() {
   let row=null;
   return {get row(){return row;},from(table){

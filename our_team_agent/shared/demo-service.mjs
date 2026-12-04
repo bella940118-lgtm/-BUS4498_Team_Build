@@ -31,7 +31,7 @@ export function createDemoService() {
     reportQueue() { return [...records.values()].map(x => ({report_id:x.report_id,status:x.status,
       validation_status:x.validation_status,created_at:x.created_at,
       report:{report_type:x.report.report_type,item_type:x.report.item_type,description:x.report.description,
-        location:x.report.location,occurred_on:x.report.occurred_on},reasons:x.reasons,
+        location:x.report.location,location_details:x.report.location_details,occurred_on:x.report.occurred_on},reasons:x.reasons,
       category:x.standardized?.category || null,candidate_count:x.retrieval?.result_count || 0,
       status_history:x.status_history})); },
     reportStatus(reportId) {

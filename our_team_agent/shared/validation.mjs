@@ -10,6 +10,7 @@ export function validateReport(input) {
     item_type: clean(input?.item_type),
     description: clean(input?.description),
     location: clean(input?.location),
+    location_details: clean(input?.location_details),
     occurred_on: clean(input?.occurred_on),
     occurred_at: clean(input?.occurred_at),
     contact_method: clean(input?.contact_method).toLowerCase(),
@@ -24,6 +25,7 @@ export function validateReport(input) {
   if (report.item_type.length > 120) errors.item_type = 'Use 120 characters or fewer';
   if (report.description.length > 2000) errors.description = 'Use 2000 characters or fewer';
   if (report.location.length > 240) errors.location = 'Use 240 characters or fewer';
+  if (report.location_details.length > 240) errors.location_details = 'Use 240 characters or fewer';
   if (report.occurred_on) {
     const date = new Date(`${report.occurred_on}T00:00:00Z`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(report.occurred_on) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== report.occurred_on) errors.occurred_on = 'Enter a real date as YYYY-MM-DD';

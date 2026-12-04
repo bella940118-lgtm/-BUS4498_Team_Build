@@ -1,5 +1,5 @@
 import {ITEMTRACE_SUPABASE_URL,ITEMTRACE_PUBLISHABLE_KEY} from './itemtrace-config.mjs';
-import {displayReportId,displayStatus,statusBadgeClass} from './display.mjs';
+import {displayLocation,displayReportId,displayStatus,statusBadgeClass} from './display.mjs';
 import {boardOptions,canRequestPublicClaim,filterBoardItems} from './browse-data.mjs';
 
 const grid=document.querySelector('#item-grid');
@@ -37,7 +37,7 @@ async function openClaim(item) {
   claimStatus.textContent='Loading counter information…';
   document.querySelector('#claim-item-name').textContent=item.item_type;
   document.querySelector('#claim-item-id').textContent=displayReportId(item.report_id);
-  document.querySelector('#claim-item-location').textContent=item.location || 'Location not provided';
+  document.querySelector('#claim-item-location').textContent=displayLocation(item.location,item.location_details) || 'Location not provided';
   document.querySelector('#claim-item-date').textContent=[item.occurred_on,item.occurred_at].filter(Boolean).join(' · ') || 'Date not provided';
   const photo=document.querySelector('#claim-item-photo');
   const photoUrl=safePhotoUrl(item.photo_url);
@@ -104,7 +104,7 @@ function makeCard(item) {
   const tags=document.createElement('div');tags.className='board-tags';
   for (const tag of item.tags||[]) tags.append(makeText('span',`${tag.value} · ${tag.source==='ai'?'AI':'User'}`,'board-tag'));
   const meta=document.createElement('dl');meta.className='board-meta';
-  for (const [label,value] of [['Location',item.location],['Date and time',[item.occurred_on,item.occurred_at].filter(Boolean).join(' · ') || 'Not provided']]) {
+  for (const [label,value] of [['Location',displayLocation(item.location,item.location_details)],['Date and time',[item.occurred_on,item.occurred_at].filter(Boolean).join(' · ') || 'Not provided']]) {
     meta.append(makeText('dt',label),makeText('dd',value));
   }
   const footer=document.createElement('div');footer.className='board-card-footer';

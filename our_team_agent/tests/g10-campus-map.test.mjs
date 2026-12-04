@@ -4,6 +4,14 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { BUILDINGS_LAYER_URL, CAMPUS_EXTENT, officialBuildingName, initializeCampusMap } from '../site/campus-map.mjs';
 
+test('map picker targets only the building field beside optional interior details', () => {
+  const home=readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
+  const ui=readFileSync(new URL('../site/campus-map-ui.mjs',import.meta.url),'utf8');
+  assert.match(home,/name="location_details"[^>]*placeholder="e\.g\. 2nd floor, Room 204, near the restrooms"/);
+  assert.match(ui,/namedItem\('location'\)/);
+  assert.doesNotMatch(ui,/namedItem\('location_details'\)/);
+});
+
 test('official campus building service query fills Location and empty clicks keep manual text', async () => {
   let layer, overlay, clickHandler, inputHandler, inputEvents = 0, queryResult, queryCount = 0;
   class FeatureLayer {

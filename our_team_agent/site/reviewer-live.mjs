@@ -1,5 +1,5 @@
 import { ITEMTRACE_SUPABASE_URL, ITEMTRACE_PUBLISHABLE_KEY } from './itemtrace-config.mjs';
-import { countReportStats, displayReportId, displayStatus, statusBadgeClass } from './display.mjs';
+import { countReportStats, displayLocation, displayReportId, displayStatus, statusBadgeClass } from './display.mjs';
 import { normalizeReviewerSettings } from './reviewer-settings.mjs';
 
 const loginStatus = document.querySelector('#login-status');
@@ -99,7 +99,7 @@ function renderReport(item) {
   const id = document.createElement('p');
   id.textContent = `Report ${displayReportId(item.report_id)}`;
   const detail = document.createElement('p');
-  detail.textContent = `${item.description || 'No description'} · ${item.location || 'Location unknown'} · ${item.occurred_on || 'Date unknown'}`;
+  detail.textContent = `${item.description || 'No description'} · ${displayLocation(item.location,item.location_details) || 'Location unknown'} · ${item.occurred_on || 'Date unknown'}`;
   const meta = document.createElement('p');
   meta.textContent = `Category: ${item.category || 'not standardized'} · candidates: ${item.candidate_count} · submitted ${new Date(item.created_at).toLocaleString()}`;
   const tags = document.createElement('p'); tags.textContent=tagSummary(item.tags);
@@ -200,9 +200,9 @@ async function refreshReviewQueue() {
     const title = document.createElement('h3');
     title.textContent = `${item.report?.item_type || 'Item'} · ${displayReportId(item.report_id)}`;
     const detail = document.createElement('p');
-    detail.textContent = `${item.report?.report_type || 'Report'}: ${item.report?.description || 'No description'} · ${item.report?.location || 'Location unknown'} · ${item.report?.occurred_on || 'Date unknown'}`;
+    detail.textContent = `${item.report?.report_type || 'Report'}: ${item.report?.description || 'No description'} · ${displayLocation(item.report?.location,item.report?.location_details) || 'Location unknown'} · ${item.report?.occurred_on || 'Date unknown'}`;
     const candidate = document.createElement('p');
-    candidate.textContent = `Candidate ${displayReportId(item.candidate_id)} · ${item.candidate?.description || 'No description'} · ${item.candidate?.location || 'Location unknown'} · ${item.candidate?.occurred_on || 'Date unknown'}`;
+    candidate.textContent = `Candidate ${displayReportId(item.candidate_id)} · ${item.candidate?.description || 'No description'} · ${displayLocation(item.candidate?.location,item.candidate?.location_details) || 'Location unknown'} · ${item.candidate?.occurred_on || 'Date unknown'}`;
     const due = document.createElement('p');
     due.textContent = `Review due: ${new Date(item.review_due_at).toLocaleString()}`;
     const reportTags=document.createElement('p'); reportTags.textContent=`Report ${tagSummary(item.report?.tags)}`;
@@ -222,7 +222,7 @@ async function refreshReviewQueue() {
       label.className = 'font-bold';
       label.textContent = `${displayReportId(score.candidate_id)} · score ${Number(score.score).toFixed(2)} · ${score.plausible ? 'plausible' : 'not plausible'}`;
       const reportDetail = document.createElement('p');
-      reportDetail.textContent = `${score.candidate?.report_type || 'Candidate'} · ${score.candidate?.item_type || 'Item'} · ${score.candidate?.description || 'No description'} · ${score.candidate?.location || 'Location unknown'} · ${score.candidate?.occurred_on || 'Date unknown'}`;
+      reportDetail.textContent = `${score.candidate?.report_type || 'Candidate'} · ${score.candidate?.item_type || 'Item'} · ${score.candidate?.description || 'No description'} · ${displayLocation(score.candidate?.location,score.candidate?.location_details) || 'Location unknown'} · ${score.candidate?.occurred_on || 'Date unknown'}`;
       const checked = document.createElement('p');
       checked.textContent = `Review threshold ${score.checked_settings?.review_threshold ?? 'unknown'}. Model assessment: ${score.model_assessment?.explanation || 'not used'}.`;
       block.append(label,reportDetail,checked,evidenceList('Supporting evidence',score.evidence),evidenceList('Contradictions',score.contradictions),evidenceList('Unknowns',score.unknowns));
@@ -295,7 +295,7 @@ async function refreshClarificationQueue() {
     const proposed=item.correction?.proposed_fields || {};
     const card=document.createElement('article'); card.className='queue-card space-y-4';
     const heading=document.createElement('h3'); heading.textContent=`${report.item_type || 'Item'} · report ${displayReportId(item.report_id)}`;
-    const original=document.createElement('p'); original.textContent=`Current report: ${report.description || 'No description'} · ${report.location || 'Location unknown'} · ${report.occurred_on || 'Date unknown'}`;
+    const original=document.createElement('p'); original.textContent=`Current report: ${report.description || 'No description'} · ${displayLocation(report.location,report.location_details) || 'Location unknown'} · ${report.occurred_on || 'Date unknown'}`;
     const reason=document.createElement('p'); reason.className='rounded-lg border border-amber-200 bg-amber-50 p-3'; reason.textContent=`Reviewer request: ${item.decision_reason || 'Additional information is required.'}`;
     const correctionState=document.createElement('p'); correctionState.textContent=item.correction ? 'Student correction submitted. Check the fields below before resuming.' : 'No student correction has been submitted. You may edit the permitted fields directly.';
     const form=document.createElement('form'); form.className='grid gap-3';
@@ -335,7 +335,7 @@ async function refreshAutoQueue() {
     const card=document.createElement('article');card.className='queue-card space-y-3';
     const heading=document.createElement('h3');heading.textContent=`${item.report?.item_type || 'Item'} · ${displayReportId(item.report_id)}`;
     const detail=document.createElement('p');
-    detail.textContent=`Score ${Number(item.auto_score).toFixed(2)} · ${item.report?.location || 'Location unknown'} · ${item.report?.occurred_on || 'Date unknown'} · ${displayStatus(item.report?.status)}`;
+    detail.textContent=`Score ${Number(item.auto_score).toFixed(2)} · ${displayLocation(item.report?.location,item.report?.location_details) || 'Location unknown'} · ${item.report?.occurred_on || 'Date unknown'} · ${displayStatus(item.report?.status)}`;
     const conditions=evidenceList('Conditions passed',[
       'Same category, color and item wording',`Same location: ${item.report?.location || 'unknown'}`,
       `Dates ${item.auto_conditions?.days_apart ?? '?'} day(s) apart`,'Matching labels; no AI ambiguity']);
@@ -366,7 +366,7 @@ async function refreshPublicClaims(reset=true) {
   for (const item of response.items) {
     const card=document.createElement('article');card.className='queue-card space-y-2';
     const id=document.createElement('h4');id.className='font-mono text-2xl font-bold';id.textContent=displayReportId(item.report_id);
-    const details=document.createElement('p');details.textContent=`${item.item_type || 'Found item'} · ${item.location || 'Location unknown'} · ${item.occurred_on || 'Date unknown'}`;
+    const details=document.createElement('p');details.textContent=`${item.item_type || 'Found item'} · ${displayLocation(item.location,item.location_details) || 'Location unknown'} · ${item.occurred_on || 'Date unknown'}`;
     const status=document.createElement('p');status.textContent=item.public_claim
       ? `Requested ${new Date(item.public_claim.requested_at).toLocaleString()} · confirmation email ${item.public_claim.email_status}`
       : 'Pickup request recorded';
