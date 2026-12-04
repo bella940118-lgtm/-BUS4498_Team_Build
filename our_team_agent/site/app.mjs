@@ -17,7 +17,6 @@ let currentAccountKey = null;
 let currentAccountEmail = '';
 let accountVersion = 0;
 let selectedReportType = null;
-let selectedCategory = null;
 
 const details = { needs_review:'A reviewer requested follow-up. Read the request below and send a correction when ready:',
   suspended:'Report saved. A reviewer will check the item type before it appears or is matched.',
@@ -68,7 +67,6 @@ function resetReportForm(email = '') {
     document.querySelector('#lost-option').checked = selectedReportType === 'lost';
     document.querySelector('#found-option').checked = selectedReportType === 'found';
   }
-  if (selectedCategory) form.elements.namedItem('category').value = selectedCategory;
   const contact = form.elements.namedItem('contact_value');
   if (contact) contact.value = email;
   pendingRequestId = undefined;
@@ -81,13 +79,6 @@ for (const link of document.querySelectorAll?.('[data-report-type]') || []) {
     document.querySelector('#found-option').checked = selectedReportType === 'found';
   });
 }
-for (const link of document.querySelectorAll?.('[data-form-category]') || []) {
-  link.addEventListener('click', () => {
-    selectedCategory = link.dataset.formCategory;
-    form.elements.namedItem('category').value = selectedCategory;
-  });
-}
-
 function showFieldErrors(reasons) {
   const list = document.createElement('ul'); list.className = 'errors';
   for (const reason of reasons || []) {

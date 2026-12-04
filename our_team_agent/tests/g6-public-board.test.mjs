@@ -57,13 +57,22 @@ test('public board combines filters, tag search, and date ordering', () => {
   assert.equal(filterBoardItems(rows,{...filters,query:'silver'}).length,0);
 });
 
-test('home category tiles select the form while the browse link stays available', async () => {
+test('home category tiles browse the complete filtered board while the form keeps its own category control', async () => {
   const home=await readFile(new URL('../site/index.html',import.meta.url),'utf8');
   const board=await readFile(new URL('../site/browse.html',import.meta.url),'utf8');
   const script=await readFile(new URL('../site/browse.mjs',import.meta.url),'utf8');
+  const app=await readFile(new URL('../site/app.mjs',import.meta.url),'utf8');
   for (const category of ['bags','electronics','keys','cards','wallets','clothing','other'])
-    assert.match(home,new RegExp(`href="#report-heading" data-form-category="${category}"`));
+    assert.match(home,new RegExp(`class="category-tile" href="browse\\.html\\?category=${category}"`));
+  assert.doesNotMatch(home,/<a class="category-tile" href="#report-heading"/);
+  assert.doesNotMatch(app,/data-form-category/);
+  assert.match(home,/<form id="report-form"[\s\S]*?<select class="field-control" name="category"[\s\S]*?<\/form>/);
   assert.match(home,/href="browse\.html">Browse all items/);
+  assert.match(script,/new URLSearchParams\(location\.search\)\.get\('category'\)/);
+  assert.match(script,/all\.push\(\.\.\.body\.items\)/);
+  assert.match(script,/while \(offset!==null\)/);
+  const pages=[[{item_type:'First bag',category:'bags'}],[{item_type:'Second bag',category:'bags'},{item_type:'Phone',category:'electronics'}]];
+  assert.deepEqual(filterBoardItems(pages.flat(),{category:'bags'}).map(item=>item.item_type),['First bag','Second bag']);
   for (const id of ['filter-query','filter-category','filter-location','filter-type','filter-status','sort-order','clear-filters']) assert.match(board,new RegExp(`id="${id}"`));
   assert.match(script,/canRequestPublicClaim\(item\)/);
   assert.match(script,/claim\.addEventListener\('click'/);
