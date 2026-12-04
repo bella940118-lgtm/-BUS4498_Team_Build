@@ -574,6 +574,28 @@ Deno.serve(async (request) => {
       if (error) return answer(409,{ok:false,reasons:[error.message]});
       return answer(200,{ok:true,...data});
     }
+    if (action === 'get_auto_approved_cases') {
+      const {data:cases,error}=await db.from('itemtrace_review_cases')
+        .select('id,report_id,candidate_id,auto_score,auto_conditions,auto_approved_at,approval_round')
+        .eq('status','approved').eq('approval_source','agent').order('auto_approved_at',{ascending:false}).limit(50);
+      if (error) throw new Error('Auto-approved cases unavailable');
+      const ids=[...new Set((cases||[]).flatMap(c=>[c.report_id,c.candidate_id]))];
+      const {data:reports,error:reportError}=ids.length?await db.from('itemtrace_reports')
+        .select('id,item_type,report_type,status,location,occurred_on').in('id',ids):{data:[],error:null};
+      if (reportError) throw new Error('Auto-approved reports unavailable');
+      const byId=Object.fromEntries((reports||[]).map(r=>[r.id,r]));
+      return answer(200,{ok:true,cases:(cases||[]).filter(c=>['awaiting_notification','notified'].includes(byId[c.report_id]?.status))
+        .map(c=>({...c,report:byId[c.report_id],candidate:byId[c.candidate_id]}))});
+    }
+    if (action === 'reverse_auto_approval') {
+      if (typeof body.case_id!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.case_id)
+        || typeof body.reason!=='string' || !body.reason.trim() || body.reason.length>1000)
+        return answer(400,{ok:false,reasons:['Case and reversal reason required']});
+      const {data,error}=await db.rpc('itemtrace_reverse_auto_approval',{
+        p_reviewer:user.id,p_case_id:body.case_id,p_reason:body.reason.trim()});
+      if (error) return answer(409,{ok:false,reasons:[error.message]});
+      return answer(200,{ok:true,...data});
+    }
     if (action === 'record_match_decision') {
       if (typeof body.case_id!=='string' || !['approved','rejected','needs_clarification'].includes(body.decision)
         || typeof body.reason!=='string' || !body.reason.trim()) return answer(400,{ok:false,status:'error',reasons:['Case, decision, and reason required'],dry_run:false,ms:Math.round(performance.now()-started),usage});

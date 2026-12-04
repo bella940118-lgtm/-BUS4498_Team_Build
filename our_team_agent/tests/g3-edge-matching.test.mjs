@@ -24,6 +24,16 @@ test('Edge T4 scores Other lost and found reports by the existing rules', async 
   assert.equal(result.model_used,false);
 });
 
+test('Edge T4 grants a one-day gap near-full credit without a timing unknown', async () => {
+  const lost={...standard,category:'other',normalized_description:'Blue canvas tote bag with yellow sun patch',
+    colours:['blue'],location:'Kennedy Library',occurred_on:'2026-12-02'};
+  const found={...candidate,category:'other',description:'Blue canvas tote bag with yellow sun patch',
+    colours:['blue'],location:'Kennedy Library',occurred_on:'2026-12-03'};
+  const result=await analyzeCandidates({standardized:lost,retrieval:{query_status:'succeeded',candidates:[found]}},0.3);
+  assert.equal(result.scores[0].score,0.997);
+  assert.ok(result.scores[0].evidence.some(item=>item.includes('Dates 1 day apart')));
+  assert.ok(!result.scores[0].unknowns.some(item=>item.includes('timing needs review')));
+});
 test('Edge T4 accepts only model evidence quoted from both descriptions', async () => {
   const ambiguous = {...candidate,description:'dark satchel with a crimson fastener',colours:[]};
   const input = {standardized:{...standard,normalized_description:'black backpack with red clasp',colours:[]},retrieval:{query_status:'succeeded',candidates:[ambiguous]}};

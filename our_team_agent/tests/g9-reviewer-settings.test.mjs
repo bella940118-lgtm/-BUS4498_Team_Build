@@ -26,7 +26,7 @@ test('reviewer sign-in loads all queues when auto-approve setting is missing',as
   const element=selector=>{
     if (!elements.has(selector)) elements.set(selector,{
       textContent:'',value:'',checked:false,hidden:false,
-      addEventListener(name,handler){listeners.set(selector + ':' + name,handler);},
+      addEventListener(name,handler){listeners.set(`${selector}:${name}`,handler);},
       replaceChildren(){this.textContent='';},
     });
     return elements.get(selector);
@@ -59,5 +59,5 @@ test('reviewer sign-in loads all queues when auto-approve setting is missing',as
   assert.equal(element('#auto-approve-threshold').value,'0.850');
   assert.equal(element('#controls').hidden,false);
   for (const action of ['get_auto_approved_cases','get_review_queue','get_claimable_cases','get_email_queue','get_report_queue'])
-    assert.ok(actions.includes(action),action + ' was not loaded');
+    assert.ok(actions.includes(action),`${action} was not loaded`);
 });

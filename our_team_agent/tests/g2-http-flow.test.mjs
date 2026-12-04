@@ -62,7 +62,7 @@ test('local Save Report flow crosses HTTP, pause, resume, standardization, and r
     const score = await fetch(`${base}/api/score-preview?id=${paused.report_id}`).then(r => r.json());
     assert.equal(score.status, 'awaiting_review');
     assert.equal(score.strongest_report_id, first.report_id);
-    assert.equal(score.ranked[0].rule_version, 'g3-1');
+    assert.equal(score.ranked[0].rule_version, 'g3-2');
     const noCandidate = await post('/api/report', { report:{ ...report, item_type:'keys' }, client_request_id:'flow-4' });
     assert.equal(noCandidate.status, 'no_match_found');
     const otherLost = await post('/api/report', { report:{ ...report,category:'other',item_type:'tote/cloth bag',description:'Blue cotton tote with sun patch' }, client_request_id:'flow-other-lost' });

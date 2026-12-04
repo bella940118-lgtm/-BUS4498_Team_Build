@@ -31,12 +31,20 @@ export async function scoreCandidate(newReport, candidate) {
     else unknowns.push('Locations differ; proximity is unverified');
   } else unknowns.push('Location missing');
   if (left.occurred_on && right.occurred_on) {
-    if (left.occurred_on === right.occurred_on) { score += rules.weights.date; evidence.push(`Same date: ${left.occurred_on}`); }
+    const day = value => /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(`${value}T00:00:00Z`) : NaN;
+    const leftDay = day(left.occurred_on), rightDay = day(right.occurred_on);
+    if (!Number.isFinite(leftDay) || !Number.isFinite(rightDay)) unknowns.push('Date unavailable for comparison');
     else if (right.report_type === 'found' && right.occurred_on < left.occurred_on || left.report_type === 'found' && left.occurred_on < right.occurred_on) contradictions.push('Found date precedes lost date');
-    else unknowns.push('Dates differ; timing needs review');
+    else {
+      const gap = Math.abs(leftDay - rightDay) / 86400000;
+      if (gap <= rules.date_proximity.window_days) {
+        score += rules.weights.date * (1 - (1 - rules.date_proximity.minimum_credit_fraction) * gap / rules.date_proximity.window_days);
+        evidence.push(gap === 0 ? `Same date: ${left.occurred_on}` : `Dates ${gap} day${gap === 1 ? '' : 's'} apart (within ${rules.date_proximity.window_days}-day window)`);
+      } else unknowns.push(`Dates differ by ${gap} days; timing needs review`);
+    }
   } else unknowns.push('Date missing');
   const plausible = left.category === right.category && descriptive.length > 0 && contradictions.length === 0;
-  return { report_id:right.report_id, score:Number(score.toFixed(2)), plausible, evidence, contradictions, unknowns, rule_version:rules.legacy_version || rules.version };
+  return { report_id:right.report_id, score:Number(score.toFixed(3)), plausible, evidence, contradictions, unknowns, rule_version:rules.legacy_version || rules.version };
 }
 
 export async function rankCandidates(record) {

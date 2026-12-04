@@ -223,6 +223,7 @@ button:disabled{cursor:wait;opacity:.6}
 .reviewer-page .review-quick-nav a:hover,.reviewer-page .review-quick-nav a:focus-visible{background:#eaf2ed;text-decoration:underline;text-underline-offset:3px}
 .reviewer-page .review-quick-nav a:focus-visible{outline:2px solid var(--green);outline-offset:1px}
 .reviewer-page .review-quick-nav-count{display:inline-flex;align-items:center;justify-content:center;min-width:1.35rem;height:1.35rem;padding:0 .3rem;border-radius:999px;background:var(--gold);color:#473800;font-size:.72rem;font-weight:800}
+.reviewer-page #auto-approved-section,.reviewer-page #needs-review-section,.reviewer-page #approved-notified-section,.reviewer-page #all-reports-section{scroll-margin-top:5.5rem}
 .reviewer-page h2[id$="-queue-heading"]{scroll-margin-top:5.5rem}
 .site-shell #report-queue,.site-shell #review-queue,.site-shell #queue{background:#f8faf9}
 .site-shell #controls .border-amber-400,.site-shell #settings .border-amber-400{border-color:var(--gold);background:#fff9e8}
