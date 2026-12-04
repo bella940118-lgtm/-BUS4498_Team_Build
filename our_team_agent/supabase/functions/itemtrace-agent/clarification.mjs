@@ -1,4 +1,5 @@
 export const CORRECTION_FIELDS = ['item_type','description','location','occurred_on','occurred_at'];
+const VALID_CATEGORIES = new Set(['bags','electronics','keys','cards','wallets','clothing','other']);
 
 export function permittedCorrectionFields(input = {}, current = {}) {
   const fields = {};
@@ -11,9 +12,14 @@ export function permittedCorrectionFields(input = {}, current = {}) {
 
 export function correctionReport(current, input = {}) {
   const fields = permittedCorrectionFields(input, current);
+  const category = String(current.category || '').trim().toLowerCase();
   return {
     ...current,
     ...fields,
+    // Category is derived again when a correction is resumed. Ignore a legacy
+    // free-text category so Bella's current validator does not reject the
+    // otherwise permitted correction fields.
+    category: VALID_CATEGORIES.has(category) ? category : '',
     report_type: String(current.report_type || '').trim().toLowerCase(),
     contact_method: String(current.contact_method || 'email').trim().toLowerCase(),
     contact_value: String(current.contact_value || '').trim().toLowerCase(),

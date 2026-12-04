@@ -24,6 +24,15 @@ test('student corrections are limited to permitted fields and keep account ident
   assert.equal(merged.location,'Student Union');
 });
 
+test('legacy free-text categories do not block permitted corrections', () => {
+  const merged = correctionReport({...current,category:'Lunchbox'},{description:'Blue lunchbox with a cracked lid'});
+  assert.equal(merged.category,'');
+  assert.equal(merged.description,'Blue lunchbox with a cracked lid');
+  assert.deepEqual(permittedCorrectionFields({description:merged.description}, {...current,category:'Lunchbox'}), {
+    item_type:'backpack',description:'Blue lunchbox with a cracked lid',location:'Library entrance',occurred_on:'2026-12-01',occurred_at:'12:00'
+  });
+});
+
 test('only the current pending clarification is active after historical rounds', () => {
   const historical = {id:'old-case',report_id:'report-1',status:'needs_clarification',decided_at:'2026-12-01T10:00:00Z'};
   const current = {id:'new-case',report_id:'report-1',status:'needs_clarification',decided_at:'2026-12-02T10:00:00Z'};
