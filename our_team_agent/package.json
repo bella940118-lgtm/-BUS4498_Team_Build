@@ -1,0 +1,7 @@
+{
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "supabase": "^3.5.0",
+    "tailwindcss": "^4.3.5"
+  }
+}

@@ -1,4 +1,5 @@
 import { ITEMTRACE_SUPABASE_URL, ITEMTRACE_PUBLISHABLE_KEY } from './itemtrace-config.mjs';
+import { countReportStats, displayReportId, displayStatus, statusBadgeClass } from './display.mjs';
 
 const loginStatus = document.querySelector('#login-status');
 const saveStatus = document.querySelector('#save-status');
@@ -7,10 +8,9 @@ const reviewQueueStatus = document.querySelector('#review-queue-status');
 const reportQueue = document.querySelector('#report-queue');
 const reportQueueStatus = document.querySelector('#report-queue-status');
 const loadMoreReports = document.querySelector('#load-more-reports');
+const claimQueue = document.querySelector('#claim-queue');
+const claimQueueStatus = document.querySelector('#claim-queue-status');
 let nextReportOffset = null;
-const statusLabels = { validated:'Validated',needs_review:'Held for reviewer',waiting_paused:'Saved · agent paused',
-  waiting_matching:'Standardized · matching off',no_match_found:'No Match Found',awaiting_analysis:'Analyzing candidates',
-  awaiting_review:'Awaiting human review',awaiting_notification:'Approved · notification pending' };
 let client = null;
 let current = null;
 
@@ -43,7 +43,27 @@ async function refresh() {
   document.querySelector('#review-threshold').value = Number(current.review_threshold.decimal_value).toFixed(3);
   document.querySelector('#current-state').textContent = current.paused.enabled ? 'Paused: reports are saved; downstream processing waits.' : current.matching_enabled.enabled ? 'Running: standardization and candidate search are enabled.' : 'Standardization runs; candidate search is off.';
   await refreshReviewQueue();
+  await refreshClaimableCases();
   await refreshReportQueue();
+}
+
+function tagSummary(tags) {
+  if (!Array.isArray(tags) || !tags.length) return 'Tags: none';
+  return `Tags: ${tags.map(tag=>`${tag.source === 'ai' ? 'AI' : 'User'} ${tag.kind}: ${tag.value}`).join(' · ')}`;
+}
+
+async function appendPrivatePhoto(container,photoUrl) {
+  if (!photoUrl?.startsWith('itemtrace-photos/')) return;
+  const path=photoUrl.slice('itemtrace-photos/'.length);
+  let data,error;
+  try {({data,error}=await client.storage.from('itemtrace-photos').createSignedUrl(path,60));}
+  catch {return;}
+  if (error || !data?.signedUrl) return;
+  const image=document.createElement('img');
+  image.src=data.signedUrl;
+  image.alt='Item photo for reviewer';
+  image.className='max-h-48 max-w-full rounded-lg border border-stone-200 object-contain';
+  container.append(image);
 }
 
 function renderReport(item) {
@@ -54,31 +74,52 @@ function renderReport(item) {
   const title = document.createElement('h3');
   title.textContent = `${item.item_type || 'Unspecified item'} · ${item.report_type || 'Unknown type'}`;
   const badge = document.createElement('span');
-  badge.className = `result-badge ${['needs_review','waiting_paused'].includes(item.status) ? 'held' : ''}`;
-  badge.textContent = statusLabels[item.status] || item.status;
+  badge.className = statusBadgeClass(item.status);
+  badge.textContent = displayStatus(item.status);
   head.append(title,badge);
   const code = document.createElement('code');
   code.className = 'block rounded bg-stone-100 px-2 py-1 font-mono text-xs text-neutral-900';
-  code.textContent = `Status: ${item.status}`;
+  code.textContent = `Status: ${displayStatus(item.status)}`;
   const id = document.createElement('p');
-  id.textContent = `Report ID: ${item.report_id}`;
+  id.textContent = `Report ${displayReportId(item.report_id)}`;
   const detail = document.createElement('p');
   detail.textContent = `${item.description || 'No description'} · ${item.location || 'Location unknown'} · ${item.occurred_on || 'Date unknown'}`;
   const meta = document.createElement('p');
   meta.textContent = `Category: ${item.category || 'not standardized'} · candidates: ${item.candidate_count} · submitted ${new Date(item.created_at).toLocaleString()}`;
+  const tags = document.createElement('p'); tags.textContent=tagSummary(item.tags);
+  const claim = document.createElement('p');
+  if (item.claim) claim.textContent=`Claimed ${new Date(item.claim.claimed_at).toLocaleString()} · recipient report ${displayReportId(item.claim.recipient_report_id)}`;
   const historyTitle = document.createElement('h4');
   historyTitle.className = 'border-t border-stone-200 pt-3 text-xs font-bold uppercase tracking-wide text-stone-600';
   historyTitle.textContent = 'Status history';
   const history = document.createElement('ol');
   for (const step of item.status_history || []) {
     const row = document.createElement('li');
-    const from = step.from_status ? `${step.from_status} → ` : '';
-    row.textContent = `${from}${step.to_status} · ${new Date(step.changed_at).toLocaleString()}`;
+    const from = step.from_status ? `${displayStatus(step.from_status)} → ` : '';
+    row.textContent = `${from}${displayStatus(step.to_status)} · ${new Date(step.changed_at).toLocaleString()}`;
     history.append(row);
   }
   if (!history.children.length) { const row=document.createElement('li'); row.textContent='No earlier transition recorded'; history.append(row); }
-  card.append(head,code,id,detail,meta,historyTitle,history);
+  card.append(head,code,id,detail,meta,tags);
+  if (item.claim) card.append(claim);
+  card.append(historyTitle,history);
+  void appendPrivatePhoto(card,item.photo_url);
   return card;
+}
+
+async function refreshStats() {
+  const reports=[];
+  let offset=0;
+  while (offset !== null) {
+    const response=await callAgent('get_report_queue',{status_filter:'all',offset});
+    reports.push(...response.items);
+    if (response.next_offset === offset) throw new Error('Could not count all reports');
+    offset=response.next_offset;
+  }
+  const counts=countReportStats(reports);
+  document.querySelector('#stat-pending').textContent=String(counts.pending);
+  document.querySelector('#stat-today').textContent=String(counts.today);
+  document.querySelector('#stat-matched').textContent=String(counts.matched);
 }
 
 async function refreshReportQueue(reset = true) {
@@ -93,6 +134,7 @@ async function refreshReportQueue(reset = true) {
   nextReportOffset = response.next_offset;
   loadMoreReports.hidden = nextReportOffset === null;
   reportQueueStatus.textContent = `Showing ${offset + response.items.length} of ${response.total} report(s).`;
+  if (reset) await refreshStats();
 }
 
 function evidenceList(title, values) {
@@ -121,14 +163,18 @@ async function refreshReviewQueue() {
     const card = document.createElement('article');
     card.className = 'queue-card space-y-4';
     const title = document.createElement('h3');
-    title.textContent = `${item.report?.item_type || 'Item'} · ${item.report_id}`;
+    title.textContent = `${item.report?.item_type || 'Item'} · ${displayReportId(item.report_id)}`;
     const detail = document.createElement('p');
     detail.textContent = `${item.report?.report_type || 'Report'}: ${item.report?.description || 'No description'} · ${item.report?.location || 'Location unknown'} · ${item.report?.occurred_on || 'Date unknown'}`;
     const candidate = document.createElement('p');
-    candidate.textContent = `Candidate ${item.candidate_id} · ${item.candidate?.description || 'No description'} · ${item.candidate?.location || 'Location unknown'} · ${item.candidate?.occurred_on || 'Date unknown'}`;
+    candidate.textContent = `Candidate ${displayReportId(item.candidate_id)} · ${item.candidate?.description || 'No description'} · ${item.candidate?.location || 'Location unknown'} · ${item.candidate?.occurred_on || 'Date unknown'}`;
     const due = document.createElement('p');
     due.textContent = `Review due: ${new Date(item.review_due_at).toLocaleString()}`;
-    card.append(title,detail,candidate,due);
+    const reportTags=document.createElement('p'); reportTags.textContent=`Report ${tagSummary(item.report?.tags)}`;
+    const candidateTags=document.createElement('p'); candidateTags.textContent=`Candidate ${tagSummary(item.candidate?.tags)}`;
+    card.append(title,detail,candidate,reportTags,candidateTags,due);
+    void appendPrivatePhoto(card,item.report?.photo_url);
+    void appendPrivatePhoto(card,item.candidate?.photo_url);
     const ranked = document.createElement('div');
     ranked.className = 'space-y-4 border-t border-stone-200 pt-4';
     for (const score of item.ranked) {
@@ -136,11 +182,11 @@ async function refreshReviewQueue() {
       block.className = 'rounded-lg bg-stone-50 p-4';
       const label = document.createElement('p');
       label.className = 'font-bold';
-      label.textContent = `${score.candidate_id} · score ${Number(score.score).toFixed(2)} · ${score.plausible ? 'plausible' : 'not plausible'}`;
+      label.textContent = `${displayReportId(score.candidate_id)} · score ${Number(score.score).toFixed(2)} · ${score.plausible ? 'plausible' : 'not plausible'}`;
       const reportDetail = document.createElement('p');
       reportDetail.textContent = `${score.candidate?.report_type || 'Candidate'} · ${score.candidate?.item_type || 'Item'} · ${score.candidate?.description || 'No description'} · ${score.candidate?.location || 'Location unknown'} · ${score.candidate?.occurred_on || 'Date unknown'}`;
       const checked = document.createElement('p');
-      checked.textContent = `Rules ${score.rule_version}; threshold ${score.checked_settings?.review_threshold ?? 'unknown'}. Model: ${score.model_assessment?.explanation || 'not used'}.`;
+      checked.textContent = `Review threshold ${score.checked_settings?.review_threshold ?? 'unknown'}. Model assessment: ${score.model_assessment?.explanation || 'not used'}.`;
       block.append(label,reportDetail,checked,evidenceList('Supporting evidence',score.evidence),evidenceList('Contradictions',score.contradictions),evidenceList('Unknowns',score.unknowns));
       ranked.append(block);
     }
@@ -159,7 +205,7 @@ async function refreshReviewQueue() {
     recipientLabel.textContent = 'Notification recipient if approved';
     const recipient = document.createElement('select');
     recipient.className = 'field-control';
-    for (const [value,label] of [['','Choose a report'],[item.report_id,`New report ${item.report_id}`],[item.candidate_id,`Candidate report ${item.candidate_id}`]]) {
+    for (const [value,label] of [['','Choose a report'],[item.report_id,`New report ${displayReportId(item.report_id)}`],[item.candidate_id,`Candidate report ${displayReportId(item.candidate_id)}`]]) {
       const option = document.createElement('option'); option.value = value; option.textContent = label; recipient.append(option);
     }
     recipientLabel.append(recipient);
@@ -167,7 +213,7 @@ async function refreshReviewQueue() {
     actions.className = 'flex flex-wrap gap-2';
     const message = document.createElement('p');
     message.setAttribute('role','status');
-    for (const [decision,label] of [['approved','Approve for T6'],['rejected','Reject match'],['needs_clarification','Request more information']]) {
+    for (const [decision,label] of [['approved','Approve for email notification'],['rejected','Reject match'],['needs_clarification','Request more information']]) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = decision==='approved' ? 'primary-button' : 'secondary-button';
@@ -177,8 +223,9 @@ async function refreshReviewQueue() {
         for (const control of actions.querySelectorAll('button')) control.disabled = true;
         try {
           const result = await callAgent('record_match_decision',{case_id:item.id,decision,reason:reason.value.trim(),recipient_report_id:decision==='approved' ? recipient.value : null});
-          reviewQueueStatus.textContent = `Decision recorded: ${result.status}. No notification is sent in G3.`;
+          reviewQueueStatus.textContent = `Decision recorded: ${displayStatus(result.status)}.`;
           await refreshReviewQueue();
+          await refreshClaimableCases();
           await refreshReportQueue();
         } catch (error) { message.textContent = `Could not record decision: ${error.message}`; for (const control of actions.querySelectorAll('button')) control.disabled = false; }
       });
@@ -186,6 +233,34 @@ async function refreshReviewQueue() {
     }
     card.append(reasonLabel,recipientLabel,actions,message);
     reviewQueue.append(card);
+  }
+}
+
+async function refreshClaimableCases() {
+  if (!client || !current) return;
+  claimQueue.textContent='Loading approved cases…';
+  const response=await callAgent('get_claimable_cases');
+  claimQueue.replaceChildren();
+  if (!response.cases.length) {claimQueue.textContent='No approved cases are awaiting pickup.';return;}
+  for (const item of response.cases) {
+    const card=document.createElement('article');card.className='queue-card space-y-3';
+    const heading=document.createElement('h3');heading.textContent=`${item.item_type || 'Item'} · report ${displayReportId(item.report_id)}`;
+    const recipient=document.createElement('p');recipient.textContent=`Approved recipient report: ${displayReportId(item.recipient_report_id)}`;
+    const checkboxLabel=document.createElement('label');checkboxLabel.className='flex items-start gap-2 text-sm';
+    const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.className='mt-1';
+    const confirmation=document.createElement('span');confirmation.textContent='I checked the claimant’s student ID or government ID in person. Do not enter or upload ID details.';
+    checkboxLabel.append(checkbox,confirmation);
+    const button=document.createElement('button');button.type='button';button.className='primary-button';button.textContent='Mark claimed';
+    const message=document.createElement('p');message.setAttribute('role','status');
+    button.addEventListener('click',async()=>{
+      if (!checkbox.checked) {message.textContent='Confirm the in-person ID check first.';return;}
+      button.disabled=true;
+      try {const result=await callAgent('mark_claimed',{case_id:item.id,identity_checked_in_person:true});
+        claimQueueStatus.textContent=`Claimed at ${new Date(result.claimed_at).toLocaleString()}.`;
+        await refreshClaimableCases();await refreshReportQueue();
+      } catch(error) {message.textContent=`Could not mark claimed: ${error.message}`;button.disabled=false;}
+    });
+    card.append(heading,recipient,checkboxLabel,button,message);claimQueue.append(card);
   }
 }
 
@@ -237,14 +312,20 @@ document.querySelector('#sign-out').addEventListener('click', async () => {
   document.querySelector('#sign-out').hidden = true;
   loginStatus.textContent = 'Signed out.';
   reviewQueue.textContent = 'Sign in to load the queue.';
+  claimQueue.textContent = 'Sign in to load approved cases.';
   reportQueue.textContent = 'Sign in to load reports.';
   reportQueueStatus.textContent = '';
   loadMoreReports.hidden = true;
+  for (const id of ['#stat-pending','#stat-today','#stat-matched']) document.querySelector(id).textContent='Sign in';
 });
 
 document.querySelector('#refresh-review-queue').addEventListener('click', async () => {
-  try { await refreshReviewQueue(); reviewQueueStatus.textContent = 'Queue refreshed.'; }
+  try { await refreshReviewQueue(); await refreshStats(); reviewQueueStatus.textContent = 'Queue refreshed.'; }
   catch (error) { reviewQueueStatus.textContent = `Could not load queue: ${error.message}`; }
+});
+document.querySelector('#refresh-claim-queue').addEventListener('click',async()=>{
+  try {await refreshClaimableCases();await refreshStats();claimQueueStatus.textContent='Approved cases refreshed.';}
+  catch(error){claimQueueStatus.textContent=`Could not load approved cases: ${error.message}`;}
 });
 
 document.querySelector('#refresh-report-queue').addEventListener('click', async () => {

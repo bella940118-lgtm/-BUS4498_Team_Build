@@ -1,10 +1,9 @@
-// T4 runtime. The deployment bundle contains byte-for-byte copies of the builder-owned skill.
-const skillUrl = new URL('./t4-skill/SKILL.md', import.meta.url);
-const rulesUrl = new URL('./t4-skill/scoring-rules.json', import.meta.url);
+// The API deployment bundle cannot include static files, so sync embeds their exact text.
+import { skillText, rulesText } from './t4-skill/bundled.mjs';
 
 export async function scoreCandidate(newReport, candidate, modelAssessment = null) {
-  // Deliberately read both files before every score, including each candidate in a batch.
-  const [skill, rulesText] = await Promise.all([Deno.readTextFile(skillUrl), Deno.readTextFile(rulesUrl)]);
+  // Read the synced skill text and parse its rules before every candidate score.
+  const skill = skillText;
   if (!skill.includes('Before **each** candidate score')) throw new Error('T4 skill contract unavailable');
   const rules = JSON.parse(rulesText);
   if (!rules.version || !rules.weights) throw new Error('T4 scoring rules unavailable');
@@ -32,6 +31,27 @@ export async function scoreCandidate(newReport, candidate, modelAssessment = nul
       evidence.push(`Model-checked wording: “${leftPhrase}” / “${rightPhrase}”`);
     } else unknowns.push('Model wording was not grounded in both supplied descriptions');
   } else unknowns.push('No supporting descriptive characteristic');
+  const tags = left.tags || [], candidateTags = candidate.tags || [];
+  const norm = value => String(value || '').trim().toLowerCase().replace(/\s+/g,' ');
+  const matches = (kinds) => {
+    const rightByValue = new Map(candidateTags.filter(tag => kinds.includes(tag.kind) || tag.kind==='user').map(tag => [norm(tag.value),tag]));
+    return tags.filter(tag => kinds.includes(tag.kind) || tag.kind==='user')
+      .map(tag => [tag,rightByValue.get(norm(tag.value))]).filter(([tag,other]) => other && norm(tag.value)
+        && (kinds.includes(tag.kind) || kinds.includes(other.kind)));
+  };
+  const categoryMatches=matches(['category']);
+  const colorMatches=matches(['color']);
+  const featureMatches=matches(['shape_style','distinctive_feature','brand_model']);
+  if (colorMatches.length || featureMatches.length) {
+    const missing=unknowns.indexOf('No supporting descriptive characteristic');
+    if (missing>=0) unknowns.splice(missing,1);
+  }
+  for (const [kind,overlap,weight] of [['category',categoryMatches,rules.tag_weights?.category],['color',colorMatches,rules.tag_weights?.color],['feature',featureMatches,rules.tag_weights?.feature]]) {
+    if (overlap.length && Number.isFinite(weight)) {
+      score+=weight;
+      evidence.push(`Matched tag ${kind}: ${[...new Set(overlap.map(([a,b])=>`${norm(a.value)} (${a.source}/${b.source})`))].join(', ')}`);
+    }
+  }
   const place = x => String(x || '').trim().toLowerCase().replace(/\s+/g,' ');
   if (place(left.location) && place(candidate.location)) {
     if (place(left.location) === place(candidate.location)) { score += rules.weights.location; evidence.push(`Same location: ${left.location}`); }
@@ -43,9 +63,10 @@ export async function scoreCandidate(newReport, candidate, modelAssessment = nul
       || (left.report_type === 'found' && left.occurred_on < candidate.occurred_on)) contradictions.push('Found date precedes lost date');
     else unknowns.push('Dates differ; timing needs review');
   } else unknowns.push('Date missing');
-  const hasDescription = evidence.some(x => x.startsWith('Shared description:') || x.startsWith('Model-checked wording:'));
-  return { report_id:candidate.report_id, score:Number(score.toFixed(3)), plausible:left.category===candidate.category && hasDescription && contradictions.length===0,
-    evidence, contradictions, unknowns, model_assessment:modelAssessment, rule_version:rules.version };
+  const hasDescription = evidence.some(x => x.startsWith('Shared description:') || x.startsWith('Model-checked wording:') || x.startsWith('Matched tag color:') || x.startsWith('Matched tag feature:'));
+  return { report_id:candidate.report_id, score:Number(Math.min(1,score).toFixed(3)), plausible:left.category===candidate.category && hasDescription && contradictions.length===0,
+    evidence, contradictions, unknowns, model_assessment:modelAssessment,
+    rule_version:tags.length && candidateTags.length ? rules.version : rules.legacy_version || rules.version };
 }
 
 export async function analyzeCandidates(record, threshold, assessAmbiguous = null) {
@@ -55,7 +76,7 @@ export async function analyzeCandidates(record, threshold, assessAmbiguous = nul
   if (candidates.some(x => !['lost','found'].includes(x.report_type) || x.report_type===record.standardized.report_type)) throw new Error('T3 candidate type invalid');
   const initial = [];
   for (const candidate of candidates) initial.push(await scoreCandidate(record,candidate));
-  const ambiguous = candidates.filter((candidate,i) => initial[i].evidence.every(x => !x.startsWith('Shared description:'))
+  const ambiguous = candidates.filter((candidate,i) => initial[i].evidence.every(x => !x.startsWith('Shared description:') && !x.startsWith('Matched tag color:') && !x.startsWith('Matched tag feature:'))
     && initial[i].contradictions.length===0 && candidate.description && record.standardized.normalized_description);
   let assessments = {};
   if (ambiguous.length) {
@@ -66,6 +87,7 @@ export async function analyzeCandidates(record, threshold, assessAmbiguous = nul
   for (const candidate of candidates) scores.push(await scoreCandidate(record,candidate,assessments[candidate.report_id] || null));
   scores.sort((a,b) => Number(b.plausible)-Number(a.plausible) || b.score-a.score || b.evidence.length-a.evidence.length || a.report_id.localeCompare(b.report_id));
   const top = scores.find(x => x.plausible && x.score>=threshold) || null;
-  return { scores, top_candidate_id:top?.report_id || null, rule_version:scores[0]?.rule_version || null,
+  return { scores, top_candidate_id:top?.report_id || null,
+    rule_version:scores.find(x=>x.rule_version==='g4-1')?.rule_version || scores[0]?.rule_version || null,
     status:top ? 'awaiting_review' : 'no_match_found', model_used:ambiguous.length>0 };
 }

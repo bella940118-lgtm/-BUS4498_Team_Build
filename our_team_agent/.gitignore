@@ -2,3 +2,9 @@
 .env
 .env.*
 node_modules/
+supabase/.temp/
+demo-seed-data.md
+photo-claim-feature-plan.md
+demo-seed-*.json
+scripts/seed-*.mjs
+scripts/verify-g4-step*.mjs

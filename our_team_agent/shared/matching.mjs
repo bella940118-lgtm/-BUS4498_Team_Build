@@ -36,7 +36,7 @@ export async function scoreCandidate(newReport, candidate) {
     else unknowns.push('Dates differ; timing needs review');
   } else unknowns.push('Date missing');
   const plausible = left.category === right.category && descriptive.length > 0 && contradictions.length === 0;
-  return { report_id:right.report_id, score:Number(score.toFixed(2)), plausible, evidence, contradictions, unknowns, rule_version:rules.version };
+  return { report_id:right.report_id, score:Number(score.toFixed(2)), plausible, evidence, contradictions, unknowns, rule_version:rules.legacy_version || rules.version };
 }
 
 export async function rankCandidates(record) {

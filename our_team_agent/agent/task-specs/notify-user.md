@@ -11,6 +11,8 @@
 
 Send a potential-match notice to the recipient identified in an approved human review decision. The notice states that the match is possible and explains the next step without asserting confirmed ownership or exposing the other reporter's private contact details. Notification is permitted only after T5 records an explicit approval.
 
+The approved notice must say: **「請帶學生證或身分證到失物招領處領取」** (“Please bring your student ID or government-issued ID to the Lost and Found desk to claim the item”). Staff verify identity in person. The system never asks for or stores an ID image or ID number. G4 records this copy and the pickup action; the T6 sending integration is still a separate step.
+
 ## 2. Inputs
 
 ### Input 1

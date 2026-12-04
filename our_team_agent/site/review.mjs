@@ -1,8 +1,17 @@
+import { countReportStats, displayReportId, displayStatus, statusBadgeClass } from './display.mjs';
+
 const queue = document.querySelector('#queue');
 const settingsPanel = document.querySelector('#settings');
 const status = document.querySelector('#setting-status');
 let previous = null;
 let reports = [];
+
+function renderStats() {
+  const counts=countReportStats(reports);
+  document.querySelector('#stat-pending').textContent=String(counts.pending);
+  document.querySelector('#stat-today').textContent=String(counts.today);
+  document.querySelector('#stat-matched').textContent=String(counts.matched);
+}
 
 function renderReports() {
   const filter = document.querySelector('#queue-status-filter').value;
@@ -12,15 +21,14 @@ function renderReports() {
   for (const item of visible) {
     const card = document.createElement('article'); card.className = 'report-card space-y-3';
     const heading = document.createElement('h3'); heading.textContent = `${item.report.item_type || 'Unspecified item'} · ${item.report.report_type || 'Unknown type'}`;
-    const badge = document.createElement('span'); badge.className = `result-badge ${['needs_review','waiting_paused'].includes(item.status) ? 'held' : ''}`;
-    const labels = { validated:'Validated',needs_review:'Held for reviewer',waiting_paused:'Saved · agent paused',waiting_matching:'Standardized · matching off',no_match_found:'No Match Found',awaiting_analysis:'Candidates ready for G3' };
-    badge.textContent = labels[item.status] || item.status;
-    const code = document.createElement('code'); code.className = 'block rounded bg-stone-100 px-2 py-1 font-mono text-xs'; code.textContent = `Status: ${item.status}`;
-    const id = document.createElement('p'); id.textContent = `Report ID: ${item.report_id}`;
+    const badge = document.createElement('span'); badge.className = statusBadgeClass(item.status);
+    badge.textContent = displayStatus(item.status);
+    const code = document.createElement('code'); code.className = 'block rounded bg-stone-100 px-2 py-1 font-mono text-xs'; code.textContent = `Status: ${displayStatus(item.status)}`;
+    const id = document.createElement('p'); id.textContent = `Report ${displayReportId(item.report_id)}`;
     const info = document.createElement('p'); info.textContent = `${item.report.location || 'Location unknown'} · ${item.report.occurred_on || 'Date unknown'}`;
     const meta = document.createElement('p'); meta.textContent = `Category: ${item.category || 'not standardized'} · candidates: ${item.candidate_count}`;
     const history = document.createElement('ol'); history.className = 'border-t border-stone-200 pt-3 text-sm';
-    for (const step of item.status_history || []) { const row = document.createElement('li'); row.textContent = `${step.status} · ${new Date(step.at).toLocaleString()}`; history.append(row); }
+    for (const step of item.status_history || []) { const row = document.createElement('li'); row.textContent = `${displayStatus(step.status)} · ${new Date(step.at).toLocaleString()}`; history.append(row); }
     card.append(heading,badge,code,id,info,meta,history);
     if (item.status === 'needs_review') {
       const list = document.createElement('ul');
@@ -35,6 +43,7 @@ async function refresh() {
   const [queueResponse, settingsResponse] = await Promise.all([fetch('/api/reports'), fetch('/api/settings')]);
   if (!queueResponse.ok || !settingsResponse.ok) throw new Error('Preview server is unavailable');
   reports = await queueResponse.json();
+  renderStats();
   previous = await settingsResponse.json();
   document.querySelector('#paused').checked = previous.paused;
   document.querySelector('#matching-enabled').checked = previous.matching_enabled;

@@ -1,6 +1,8 @@
 {
-  "version": "g3-1",
+  "version": "g4-1",
+  "legacy_version": "g3-1",
   "weights": { "category": 0.25, "description": 0.35, "location": 0.20, "date": 0.20 },
+  "tag_weights": { "category": 0.05, "color": 0.10, "feature": 0.15 },
   "minimum_review_score": 0.30,
   "description_stop_words": ["a", "an", "and", "at", "for", "found", "in", "item", "lost", "my", "near", "of", "on", "the", "with"]
 }

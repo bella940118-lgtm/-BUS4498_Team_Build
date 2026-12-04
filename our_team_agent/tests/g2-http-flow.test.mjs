@@ -21,7 +21,9 @@ test('local Save Report flow crosses HTTP, pause, resume, standardization, and r
     assert.match(await page.text(), /Save report/);
     const script = await fetch(`${base}/site/app.mjs`);
     assert.equal(script.status, 200);
-    assert.match(await script.text(), /preview-\$\{Date\.now\(\)\}/);
+    assert.match(await script.text(), /itemtrace-agent/);
+    const stylesheet = await fetch(`${base}/site/tailwind-built.css`);
+    assert.equal(stylesheet.status, 200);
     const report = { report_type:'lost', item_type:'backpack', description:'Black backpack with red zipper', location:'library entrance', occurred_on:'2026-12-01', occurred_at:'12:00', contact_method:'email', contact_value:'student@example.edu' };
     async function post(route, body, reviewer = false) {
       const response = await fetch(`${base}${route}`, { method:'POST', headers:{ 'Content-Type':'application/json', ...(reviewer ? { 'x-itemtrace-demo-reviewer':'synthetic-reviewer' } : {}) }, body:JSON.stringify(body) });

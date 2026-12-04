@@ -1,115 +1,183 @@
+import { ITEMTRACE_SUPABASE_URL, ITEMTRACE_PUBLISHABLE_KEY } from './itemtrace-config.mjs';
+import { uploadPhoto } from './photo-upload.mjs';
+import { displayReportId, displayStatus, statusBadgeClass } from './display.mjs';
+
 const form = document.querySelector('#report-form');
 const result = document.querySelector('#result');
+const loginForm = document.querySelector('#student-login');
+const authStatus = document.querySelector('#student-auth-status');
+const myReports = document.querySelector('#my-reports');
+const refreshReports = document.querySelector('#refresh-my-reports');
+const signOutButton = document.querySelector('#student-sign-out');
+const signUpButton = document.querySelector('#student-sign-up');
+let client = null;
 let pendingRequestId;
+
+const details = { needs_review:'A reviewer will ask for these corrections before processing:',
+  waiting_paused:'Intake succeeded. No standardization or search runs while paused.',
+  waiting_matching:'Validation and standardization finished. Candidate search waits for the matching switch.',
+  no_match_found:'No candidate met the matching rules.',
+  awaiting_analysis:'Opposite-type candidates were found. Scoring is in progress.',
+  awaiting_review:'The strongest supported candidate is waiting for a signed-in reviewer.',
+  awaiting_notification:'A reviewer approved this match. Notification is a later workflow step.',
+  claimed:'Pickup was recorded after an in-person ID check at Lost and Found.' };
+
+function requestId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  if (!globalThis.crypto?.getRandomValues) throw new Error('Secure browser random numbers are unavailable');
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = [...bytes].map(x => x.toString(16).padStart(2,'0')).join('');
+  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+}
+
+async function callAgent(action, fields = {}) {
+  if (!client) throw new Error('ItemTrace is not connected. Ask the team to configure the publishable key.');
+  const {data:{session},error} = await client.auth.getSession();
+  if (error || !session?.access_token) throw new Error('Sign in again before continuing');
+  const response = await fetch(`${ITEMTRACE_SUPABASE_URL}/functions/v1/itemtrace-agent`, {
+    method:'POST',headers:{apikey:ITEMTRACE_PUBLISHABLE_KEY,'Content-Type':'application/json'},
+    body:JSON.stringify({action,session_token:session.access_token,...fields}),
+  });
+  const body = await response.json().catch(() => { throw new Error('ItemTrace service returned an unreadable response'); });
+  if (!response.ok || !body.ok) throw new Error(body.reasons?.join('; ') || 'ItemTrace request failed');
+  return body;
+}
 
 function clearErrors() {
   for (const item of form.querySelectorAll('.field-error')) item.remove();
   for (const field of form.elements) field.removeAttribute?.('aria-invalid');
 }
 
-form.addEventListener('submit', async (event) => {
+function showFieldErrors(reasons) {
+  const list = document.createElement('ul'); list.className = 'errors';
+  for (const reason of reasons || []) {
+    const [name,...parts] = reason.split(': ');
+    const message = parts.join(': ') || reason;
+    const field = form.elements.namedItem(name);
+    if (field) {
+      field.setAttribute('aria-invalid','true');
+      const error = document.createElement('span'); error.className = 'field-error'; error.textContent = message;
+      field.insertAdjacentElement('afterend',error);
+    }
+    const item = document.createElement('li'); item.textContent = `${name.replaceAll('_',' ')}: ${message}`; list.append(item);
+  }
+  return list;
+}
+
+async function loadMyReports() {
+  const data = await callAgent('get_my_reports');
+  myReports.replaceChildren();
+  if (!data.reports.length) { myReports.textContent = 'No saved reports yet.'; return; }
+  for (const item of data.reports) {
+    const row = document.createElement('div'); row.className = 'rounded-lg border border-stone-200 p-3';
+    const heading = document.createElement('strong'); heading.textContent = `${item.item_type || 'Item'} · ${item.report_type}`;
+    const code = document.createElement('code'); code.className = 'block font-mono text-xs'; code.textContent = displayReportId(item.report_id);
+    const state = document.createElement('span'); state.className = statusBadgeClass(item.status); state.textContent = displayStatus(item.status);
+    row.append(heading,code,state); myReports.append(row);
+  }
+}
+
+async function showSession() {
+  if (!client) return;
+  const {data:{session}} = await client.auth.getSession();
+  const email = session?.user?.email;
+  form.hidden = !email;
+  loginForm.hidden = Boolean(email);
+  signUpButton.hidden = Boolean(email);
+  signOutButton.hidden = !email;
+  refreshReports.hidden = !email;
+  form.elements.namedItem('contact_value').value = email || '';
+  authStatus.textContent = email ? `Signed in as ${email}.` : 'Sign in or create an account to save a report.';
+  if (email) {
+    try { await loadMyReports(); } catch (error) { myReports.textContent = `Could not load your reports: ${error.message}`; }
+  } else { myReports.textContent = 'Sign in to load your reports.'; result.replaceChildren(); pendingRequestId = undefined; }
+}
+
+loginForm.addEventListener('submit',async event => {
   event.preventDefault();
-  const button = form.querySelector('button[type=submit]');
-  button.disabled = true;
+  if (!client) return;
+  const values = Object.fromEntries(new FormData(loginForm));
+  authStatus.textContent = 'Signing in…';
+  const {error} = await client.auth.signInWithPassword({email:values.email,password:values.password});
+  if (error) { authStatus.textContent = error.message; return; }
+  await showSession();
+});
+
+signUpButton.addEventListener('click',async () => {
+  if (!client) return;
+  const values = Object.fromEntries(new FormData(loginForm));
+  if (!values.email || !values.password) { authStatus.textContent = 'Enter an email and password first.'; return; }
+  authStatus.textContent = 'Creating account…';
+  const {data,error} = await client.auth.signUp({email:values.email,password:values.password});
+  if (error) { authStatus.textContent = error.message; return; }
+  if (data.session) await showSession();
+  else authStatus.textContent = 'Check your email to confirm your account, then sign in.';
+});
+
+signOutButton.addEventListener('click',async () => { await client.auth.signOut(); await showSession(); });
+refreshReports.addEventListener('click',async () => {
+  try { await loadMyReports(); } catch (error) { myReports.textContent = `Could not refresh: ${error.message}`; }
+});
+
+form.addEventListener('submit',async event => {
+  event.preventDefault();
+  const button = form.querySelector('button[type=submit]'); button.disabled = true;
   try {
     clearErrors();
     const report = Object.fromEntries(new FormData(form));
-    // Some local preview contexts do not expose crypto.randomUUID().
-    pendingRequestId ||= globalThis.crypto?.randomUUID?.() ||
-      `preview-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const response = await fetch('/api/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ report, client_request_id: pendingRequestId }) });
-    const data = await response.json().catch(() => { throw new Error('Preview API is unavailable. Start the page with node dev-server.mjs'); });
-    if (!response.ok) throw new Error(data.error || 'Could not save report');
+    delete report.photo;
+    pendingRequestId ||= requestId();
+    const photo = form.elements.namedItem('photo')?.files?.[0];
+    if (photo) {
+      const {data:{session}} = await client.auth.getSession();
+      if (!session?.user?.id) throw new Error('Sign in again before uploading a photo');
+      report.photo_url = await uploadPhoto(client,session.user.id,pendingRequestId,photo);
+    }
+    const data = await callAgent('submit_report',{report,client_request_id:pendingRequestId});
     pendingRequestId = undefined;
     result.replaceChildren();
-    const badge = document.createElement('span');
-    badge.className = `result-badge ${data.status === 'needs_review' || data.status === 'waiting_paused' ? 'held' : ''}`;
-    const labels = { needs_review:'Held for reviewer', waiting_paused:'Saved · agent paused', waiting_matching:'Standardized · matching off', no_match_found:'No Match Found', awaiting_analysis:'Candidates ready for G3', awaiting_review:'Awaiting human review', awaiting_notification:'Approved · notification pending' };
-    badge.textContent = labels[data.status] || data.status;
-    const statusCode = document.createElement('code');
-    statusCode.className = 'block font-mono text-sm';
-    statusCode.textContent = `Status: ${data.status}`;
-    const title = document.createElement('h3');
-    title.textContent = data.status === 'needs_review' ? 'Report needs follow-up' : 'Report saved in this preview';
-    const reportId = document.createElement('p');
-    reportId.className = 'result-id';
-    reportId.textContent = data.report_id;
-    const detail = document.createElement('p');
-    const details = { needs_review:'A reviewer would ask for these corrections before processing:', waiting_paused:'Intake succeeded. No standardization or search runs while paused.', waiting_matching:'Validation and standardization finished. Candidate search waits for the matching switch.', no_match_found:'No candidate met the matching rules.', awaiting_analysis:'Opposite-type candidates were found. Scoring and review begin in G3.', awaiting_review:'The strongest supported candidate is waiting for a signed-in reviewer.', awaiting_notification:'A reviewer approved this match. Notification is a later workflow step.' };
-    detail.textContent = details[data.status] || '';
-    result.append(badge, statusCode, title, reportId, detail);
-    if (data.status === 'needs_review') {
-      const list = document.createElement('ul');
-      list.className = 'errors';
-      for (const [name, message] of Object.entries(data.reasons)) {
-        const field = form.elements.namedItem(name);
-        if (field) {
-          field.setAttribute('aria-invalid', 'true');
-          const error = document.createElement('span');
-          error.className = 'field-error';
-          error.textContent = message;
-          field.insertAdjacentElement('afterend', error);
-        }
-        const item = document.createElement('li');
-        item.textContent = `${name.replaceAll('_', ' ')}: ${message}`;
-        list.append(item);
-      }
-      result.append(list);
+    const badge = document.createElement('span'); badge.className = statusBadgeClass(data.status);
+    badge.textContent = displayStatus(data.status);
+    const code = document.createElement('code'); code.className = 'block font-mono text-sm'; code.textContent = `Status: ${displayStatus(data.status)}`;
+    const title = document.createElement('h3'); title.textContent = data.status==='needs_review' ? 'Report needs follow-up' : report.report_type==='found' ? 'Thank you for reporting this found item' : 'Report saved';
+    const id = document.createElement('p'); id.className = 'result-id'; id.textContent = `Report ${displayReportId(data.report_id)}`;
+    const detail = document.createElement('p'); detail.textContent = details[data.status] || '';
+    result.append(badge,code,title,id,detail);
+    if (report.report_type==='found' && data.desk) {
+      const desk=document.createElement('div');desk.className='desk-confirmation';
+      desk.textContent=`Lost & Found counter: ${data.desk.location}. Hours: ${data.desk.hours}. Phone: ${data.desk.phone}.`;
+      result.append(desk);
     }
-    if (data.standardized) {
-      const normalized = document.createElement('p');
-      normalized.textContent = `Standard category: ${data.standardized.category}; colours: ${data.standardized.colours.join(', ') || 'not stated'}.`;
-      result.append(normalized);
-    }
-    if (data.retrieval) {
-      const count = document.createElement('p');
-      count.textContent = `${data.retrieval.result_count} candidate report(s) retrieved, oldest first.`;
-      result.append(count);
-    }
-    if (data.status === 'awaiting_analysis') {
-      const preview = document.createElement('button');
-      preview.type = 'button';
-      preview.textContent = 'Preview T4 analysis';
-      const analysis = document.createElement('div');
-      preview.addEventListener('click', async () => {
-        preview.disabled = true;
-        analysis.textContent = 'Analyzing supplied candidates…';
-        try {
-          const response = await fetch(`/api/score-preview?id=${encodeURIComponent(data.report_id)}`);
-          const scored = await response.json();
-          if (!response.ok) throw new Error(scored.error || 'T4 preview unavailable');
-          analysis.replaceChildren();
-          const summary = document.createElement('p');
-          summary.textContent = scored.strongest_report_id ? `Strongest candidate for human review: ${scored.strongest_report_id}.` : 'No plausible candidate met the T4 rules.';
-          analysis.append(summary);
-          for (const candidate of scored.ranked) {
-            const row = document.createElement('p');
-            row.textContent = `${candidate.report_id}: ${candidate.score.toFixed(2)} · ${candidate.plausible ? 'plausible' : 'not plausible'} · Evidence: ${candidate.evidence.join('; ') || 'none'} · Contradictions: ${candidate.contradictions.join('; ') || 'none'} · Unknowns: ${candidate.unknowns.join('; ') || 'none'}`;
-            analysis.append(row);
-          }
-        } catch (error) { analysis.textContent = `Could not analyze: ${error.message}`; }
-        finally { preview.disabled = false; }
-      });
-      result.append(preview, analysis);
-    }
-    const refresh = document.createElement('button');
-    refresh.type = 'button';
-    refresh.textContent = 'Refresh this status';
-    refresh.addEventListener('click', async () => {
+    if (data.status==='needs_review') result.append(showFieldErrors(data.reasons));
+    if (data.standardized) { const row=document.createElement('p'); row.textContent=`Standard category: ${data.standardized.category}; colours: ${data.standardized.colours.join(', ') || 'not stated'}.`; result.append(row); }
+    if (data.retrieval) { const row=document.createElement('p'); row.textContent=`${data.retrieval.result_count} candidate report(s) retrieved.`; result.append(row); }
+    const refresh = document.createElement('button'); refresh.type='button'; refresh.textContent='Refresh this status';
+    refresh.addEventListener('click',async () => {
       try {
-        const response = await fetch(`/api/report-status?id=${encodeURIComponent(data.report_id)}`);
-        if (!response.ok) throw new Error('Status unavailable');
-        const latest = await response.json();
-        badge.textContent = labels[latest.status] || latest.status;
-        statusCode.textContent = `Status: ${latest.status}`;
+        const latest = await callAgent('get_report_status',{report_id:data.report_id});
+        badge.className = statusBadgeClass(latest.status);
+        badge.textContent = displayStatus(latest.status);
+        code.textContent = `Status: ${displayStatus(latest.status)}`;
         detail.textContent = details[latest.status] || '';
+        await loadMyReports();
       } catch (error) { detail.textContent = `Could not refresh: ${error.message}`; }
     });
     result.append(refresh);
+    await loadMyReports();
   } catch (error) {
     result.replaceChildren();
-    const message = document.createElement('p');
-    message.textContent = `Could not save: ${error.message}. You can try again with the same request ID.`;
+    const message = document.createElement('p'); message.textContent = `Could not save: ${error.message}. You can retry with the same request ID.`;
     result.append(message);
   } finally { button.disabled = false; }
 });
+
+if (!ITEMTRACE_PUBLISHABLE_KEY || !window.supabase?.createClient) {
+  authStatus.textContent = 'ItemTrace is not connected yet. The team must add the Supabase publishable key.';
+  loginForm.hidden = true; signUpButton.hidden = true;
+} else {
+  client = window.supabase.createClient(ITEMTRACE_SUPABASE_URL,ITEMTRACE_PUBLISHABLE_KEY);
+  client.auth.onAuthStateChange(() => { setTimeout(() => { void showSession(); },0); });
+  await showSession();
+}

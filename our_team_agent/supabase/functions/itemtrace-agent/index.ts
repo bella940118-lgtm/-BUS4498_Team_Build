@@ -1,6 +1,9 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { analyzeCandidates } from './t4.mjs';
 import { assessAmbiguousDescriptions } from './ambiguity.mjs';
+import { analyzePhoto, parseUserTags } from './photo-tags.mjs';
+import { publicBoardItem } from './public-board.mjs';
+import { loadDeskInfo } from './desk-info.mjs';
 
 // Deploy with the bundled T4 skill and scoring modules; the Dashboard editor omits static files.
 function validateReport(input: Record<string, unknown> | undefined) {
@@ -10,9 +13,11 @@ function validateReport(input: Record<string, unknown> | undefined) {
     description: clean(input?.description), location: clean(input?.location),
     occurred_on: clean(input?.occurred_on), occurred_at: clean(input?.occurred_at),
     contact_method: clean(input?.contact_method).toLowerCase(),
-    contact_value: clean(input?.contact_value).toLowerCase(),
+    contact_value: clean(input?.contact_value).toLowerCase(), photo_url:clean(input?.photo_url),
+    tags:[] as Array<{source:string;kind:string;value:string}>,
   };
   const errors: Record<string, string> = {};
+  try { report.tags=parseUserTags(input?.user_tags); } catch (error) { errors.user_tags=error instanceof Error ? error.message : 'Invalid tags'; }
   for (const field of ['report_type','item_type','description','location','occurred_on','occurred_at','contact_method','contact_value'] as const) if (!report[field]) errors[field] = 'Required';
   if (report.report_type && !['lost','found'].includes(report.report_type)) errors.report_type = 'Choose lost or found';
   if (report.item_type.length > 120) errors.item_type = 'Use 120 characters or fewer';
@@ -80,7 +85,7 @@ async function analyzeReport(db: ReturnType<typeof createClient>, reportId: stri
     const result = await analyzeCandidates(record,Number(settings.review_threshold.decimal_value),
       (description: string, candidates: Array<Record<string,unknown>>) => assessAmbiguousDescriptions({
         apiKey:Deno.env.get('OPENAI_API_KEY'),description,candidates,usage,
-        reserve:async () => { const {data,error} = await db.rpc('itemtrace_reserve_ai_call',{p_report_id:reportId,p_model:'gpt-4.1-mini'});
+        reserve:async () => { const {data,error} = await db.rpc('itemtrace_reserve_ai_call',{p_report_id:reportId,p_model:'gpt-4.1-mini',p_task:'ambiguity'});
           if (error) throw new Error('Could not check T4 model-call limit'); return data===true; },
       }));
     const { data, error:saveError } = await db.rpc('itemtrace_apply_analysis',{ p_report_id:reportId,p_scores:result.scores,
@@ -98,7 +103,7 @@ async function analyzeReport(db: ReturnType<typeof createClient>, reportId: stri
 async function processReport(db: ReturnType<typeof createClient>, reportId: string,
   usage: {model:string;input_tokens:number;output_tokens:number}) {
   const { data:report, error:readError } = await db.from('itemtrace_reports')
-    .select('id,report_type,item_type,description,location,occurred_on,occurred_at,contact_method,contact_value,validation_status,status,created_at')
+    .select('id,report_type,item_type,description,location,occurred_on,occurred_at,contact_method,contact_value,validation_status,status,created_at,photo_url,tags,photo_tagged_at')
     .eq('id',reportId).single();
   if (readError || !report || report.validation_status !== 'valid') throw new Error('Valid report unavailable');
   const settings = await loadSettings(db);
@@ -107,7 +112,27 @@ async function processReport(db: ReturnType<typeof createClient>, reportId: stri
     if (error) throw new Error('Could not hold paused report');
     return data;
   }
-  const standardized = standardize(report);
+  const standardized = standardize(report) as ReturnType<typeof standardize> & {tags?: Array<{source:string;kind:string;value:string}>};
+  if (report.photo_url && !report.photo_tagged_at) {
+    try {
+      const path=report.photo_url.replace(/^itemtrace-photos\//,'');
+      const {data:file,error:downloadError}=await db.storage.from('itemtrace-photos').download(path);
+      if (downloadError || !file) throw new Error('T2 photo is unavailable');
+      const mime=path.endsWith('.png')?'image/png':'image/jpeg';
+      const aiTags=await analyzePhoto({bytes:await file.arrayBuffer(),mime,apiKey:Deno.env.get('OPENAI_API_KEY'),usage,
+        reserve:async()=>{const {data,error}=await db.rpc('itemtrace_reserve_ai_call',{p_report_id:reportId,p_model:'gpt-4.1-mini',p_task:'photo_tags'});
+          if (error) throw new Error('T2 could not check model-call limit');return data===true;}});
+      report.tags=[...(report.tags||[]),...aiTags];
+      const {error:tagError}=await db.from('itemtrace_reports').update({tags:report.tags,photo_tagged_at:new Date().toISOString()}).eq('id',reportId);
+      if (tagError) throw new Error('T2 could not save photo tags');
+    } catch (failure) {
+      const reason=failure instanceof Error?failure.message:'T2 photo tagging failed';
+      const {data,error}=await db.rpc('itemtrace_hold_t2',{p_report_id:reportId,p_reason:reason});
+      if (error) throw new Error('T2 photo exception could not be saved');
+      return {...data,error:reason};
+    }
+  }
+  if (report.tags?.length) standardized.tags=report.tags;
   let retrieval = null;
   let status = 'waiting_matching';
   if (settings.matching_enabled.enabled) {
@@ -126,7 +151,7 @@ async function processReport(db: ReturnType<typeof createClient>, reportId: stri
       candidates:candidates.map(c => ({ report_id:c.id, report_type:c.report_type,
         category:c.standardized?.category, description:c.standardized?.normalized_description || c.description,
         location:c.location, occurred_on:c.occurred_on, occurred_at:c.occurred_at,
-        colours:c.standardized?.colours || [], retrieval_basis:'Opposite type, same standard category, oldest first',
+        colours:c.standardized?.colours || [], tags:c.standardized?.tags || [], retrieval_basis:'Opposite type, same standard category, oldest first',
         missing_comparison_fields:['description','location','occurred_on','occurred_at'].filter(k => !c[k]) })) };
     status = candidates.length ? 'awaiting_analysis' : 'no_match_found';
   }
@@ -165,7 +190,7 @@ Deno.serve(async (request) => {
     const ready = !error && data?.length === 4 && Boolean(Deno.env.get('OPENAI_API_KEY'));
     return answer(200, { ok: true, ready, model_ready:Boolean(Deno.env.get('OPENAI_API_KEY')),
       message: ready ? 'ItemTrace G3 is ready' : 'ItemTrace G3 migration or model secret is unavailable',
-      statuses: ['needs_review','waiting_paused','waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification'] });
+      statuses: ['needs_review','waiting_paused','waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification','claimed','claim_pending_pickup'] });
   }
   if (request.method !== 'POST') return answer(405, { ok: false, status: 'error', reasons: ['Method not allowed'], dry_run: false, ms: Math.round(performance.now() - started), usage });
   try {
@@ -182,12 +207,53 @@ Deno.serve(async (request) => {
     const projectUrl = Deno.env.get('SUPABASE_URL');
     const key = secretKey();
     if (!projectUrl || !key) return answer(503, { ok: false, status: 'error', reasons: ['ItemTrace backend is not configured'], dry_run: false, ms: Math.round(performance.now() - started), usage });
+    if (action === 'get_desk_info') {
+      const db=createClient(projectUrl,key,{auth:{persistSession:false}});
+      try {return answer(200,{ok:true,desk:await loadDeskInfo(db)});}
+      catch {return answer(503,{ok:false,reasons:['Pickup counter details unavailable']});}
+    }
+    if (action === 'request_public_claim') {
+      if (typeof body.report_id!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.report_id)
+        || typeof body.email!=='string' || body.email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim()))
+        return answer(400,{ok:false,reasons:['Valid item and email required']});
+      const db=createClient(projectUrl,key,{auth:{persistSession:false}});
+      const {data,error}=await db.rpc('itemtrace_request_public_claim',{p_report_id:body.report_id,p_email:body.email.trim()});
+      if (error) return answer(409,{ok:false,reasons:[error.message]});
+      return answer(200,{ok:true,...data});
+    }
+    if (action === 'browse_public_reports') {
+      const offset=Number(body.offset || 0);
+      if (!Number.isInteger(offset) || offset<0 || offset>100000) return answer(400,{ok:false,status:'error',reasons:['Invalid page'],dry_run:false,ms:Math.round(performance.now()-started),usage});
+      const db=createClient(projectUrl,key,{auth:{persistSession:false}});
+      const {data:rows,error,count}=await db.from('itemtrace_reports')
+        .select('id,report_type,item_type,category,tags,location,occurred_on,occurred_at,status,created_at,photo_url',{count:'exact'})
+        .eq('validation_status','valid').order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+49);
+      if (error) throw new Error('Public reports unavailable');
+      const items=await Promise.all((rows||[]).map(async row=>{
+        let signedUrl=null;
+        if (typeof row.photo_url==='string' && /^itemtrace-photos\/[0-9a-f-]+\/[0-9a-f-]+\.(?:jpg|png)$/.test(row.photo_url)) {
+          const path=row.photo_url.slice('itemtrace-photos/'.length);
+          try {
+            const {data:photo,error:photoError}=await db.storage.from('itemtrace-photos').createSignedUrl(path,300);
+            if (!photoError) signedUrl=photo?.signedUrl || null;
+          } catch { /* A missing photo should not hide the report. */ }
+        }
+        return publicBoardItem(row,signedUrl);
+      }));
+      return answer(200,{ok:true,items,total:count||0,next_offset:offset+items.length<(count||0)?offset+items.length:null});
+    }
     const user = await signedInUser(request,body,projectUrl);
     if (!user?.id) return answer(401, { ok:false, status:'error', reasons:['Sign in required'], dry_run:false, ms:Math.round(performance.now()-started), usage });
     const db = createClient(projectUrl, key, { auth: { persistSession: false } });
     if (action === 'submit_report') {
       if (!user.email || validation!.report.contact_value !== String(user.email).toLowerCase()) return answer(403, { ok:false, status:'error', reasons:['Contact email must match the signed-in student'], dry_run:false, ms:Math.round(performance.now()-started), usage });
       if (typeof body.client_request_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.client_request_id)) return answer(400, { ok:false, status:'error', reasons:['Valid client request ID required'], dry_run:false, ms:Math.round(performance.now()-started), usage });
+      if (validation!.report.photo_url) {
+        const match = /^itemtrace-photos\/([0-9a-f-]+\/[0-9a-f-]+\.(?:jpg|png))$/.exec(validation!.report.photo_url);
+        if (!match || !match[1].startsWith(`${user.id}/${body.client_request_id}.`)) return answer(400,{ok:false,status:'error',reasons:['Photo path must belong to this signed-in report'],dry_run:false,ms:Math.round(performance.now()-started),usage});
+        const {data:photo,error:photoError} = await db.storage.from('itemtrace-photos').info(match[1]);
+        if (photoError || !photo || Number(photo.size)>5242880) return answer(400,{ok:false,status:'error',reasons:['Uploaded photo is missing or exceeds 5 MB'],dry_run:false,ms:Math.round(performance.now()-started),usage});
+      }
       const { data, error } = await db.rpc('itemtrace_submit_report', { p_owner_id:user.id, p_client_request_id:body.client_request_id, p_report:validation!.report, p_validation_status:validation!.status, p_validation_errors:validation!.errors });
       if (error) return answer(503, { ok:false, status:'error', reasons:['Could not save report; retry with the same request ID'], dry_run:false, ms:Math.round(performance.now()-started), usage });
       let processing = null;
@@ -195,10 +261,29 @@ Deno.serve(async (request) => {
         try { processing = await processReport(db,data.report_id,usage); }
         catch { return answer(503,{ ok:false, status:'error', report_id:data.report_id, reasons:['Report saved, but processing could not finish; reviewer follow-up required'], dry_run:false, ms:Math.round(performance.now()-started), usage }); }
       }
-      return answer(200,{ ok:true, status:processing?.status || data.status, report_id:data.report_id, reasons:Object.entries(data.validation_errors || {}).map(([field,message])=>`${field}: ${message}`),
+      const desk=validation!.report.report_type==='found' ? await loadDeskInfo(db).catch(()=>null) : null;
+      return answer(200,{ ok:true, status:processing?.status || data.status, report_id:data.report_id, desk, reasons:Object.entries(data.validation_errors || {}).map(([field,message])=>`${field}: ${message}`),
         standardized:processing?.standardized || null,
         retrieval:processing?.retrieval ? {query_status:processing.retrieval.query_status,result_count:processing.retrieval.result_count} : null,
         dry_run:false, ms:Math.round(performance.now()-started), usage });
+    }
+    if (action === 'get_my_reports') {
+      const {data:reports,error} = await db.from('itemtrace_reports')
+        .select('id,report_type,item_type,status,created_at').eq('owner_id',user.id)
+        .order('created_at',{ascending:false}).limit(50);
+      if (error) throw new Error('Could not load your reports');
+      return answer(200,{ok:true,status:'ready',reports:(reports || []).map(r => ({
+        report_id:r.id,report_type:r.report_type,item_type:r.item_type,status:r.status,created_at:r.created_at
+      })),dry_run:false,ms:Math.round(performance.now()-started),usage});
+    }
+    if (action === 'get_report_status') {
+      if (typeof body.report_id!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.report_id))
+        return answer(400,{ok:false,status:'error',reasons:['Valid report ID required'],dry_run:false,ms:Math.round(performance.now()-started),usage});
+      const {data:report,error} = await db.from('itemtrace_reports').select('id,status')
+        .eq('id',body.report_id).eq('owner_id',user.id).maybeSingle();
+      if (error) throw new Error('Could not load report status');
+      if (!report) return answer(404,{ok:false,status:'error',reasons:['Report not found'],dry_run:false,ms:Math.round(performance.now()-started),usage});
+      return answer(200,{ok:true,status:report.status,report_id:report.id,dry_run:false,ms:Math.round(performance.now()-started),usage});
     }
     const { data:reviewer, error:reviewerError } = await db.from('itemtrace_reviewers').select('user_id').eq('user_id',user.id).maybeSingle();
     if (reviewerError || !reviewer) return answer(403,{ ok:false, status:'error', reasons:['Reviewer access required'], dry_run:false, ms:Math.round(performance.now()-started), usage });
@@ -208,11 +293,11 @@ Deno.serve(async (request) => {
     }
     if (action === 'get_report_queue') {
       const filter = body.status_filter || 'all';
-      const allowed = ['all','validated','needs_review','waiting_paused','waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification'];
+      const allowed = ['all','validated','needs_review','waiting_paused','waiting_matching','no_match_found','awaiting_analysis','awaiting_review','awaiting_notification','claimed','claim_pending_pickup'];
       if (!allowed.includes(filter)) return answer(400,{ok:false,status:'error',reasons:['Invalid report status filter'],dry_run:false,ms:Math.round(performance.now()-started),usage});
       const offset = Number(body.offset || 0);
       if (!Number.isInteger(offset) || offset<0 || offset>100000) return answer(400,{ok:false,status:'error',reasons:['Invalid report offset'],dry_run:false,ms:Math.round(performance.now()-started),usage});
-      let query = db.from('itemtrace_reports').select('id,report_type,item_type,description,location,occurred_on,validation_status,validation_errors,status,category,retrieval,created_at',{count:'exact'});
+      let query = db.from('itemtrace_reports').select('id,report_type,item_type,description,location,occurred_on,validation_status,validation_errors,status,category,retrieval,created_at,photo_url,tags',{count:'exact'});
       if (filter!=='all') query = query.eq('status',filter);
       const {data:reports,error,count} = await query.order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+49);
       if (error) throw new Error('Report queue unavailable');
@@ -220,12 +305,16 @@ Deno.serve(async (request) => {
       const {data:history,error:historyError} = ids.length ? await db.from('itemtrace_report_status_history')
         .select('id,report_id,from_status,to_status,changed_at').in('report_id',ids).order('id',{ascending:true}) : {data:[],error:null};
       if (historyError) throw new Error('Report status history unavailable');
+      const {data:claims,error:claimError}=ids.length?await db.from('itemtrace_claims')
+        .select('report_id,recipient_report_id,claimed_by,claimed_at').in('report_id',ids):{data:[],error:null};
+      if (claimError) throw new Error('Claim history unavailable');
+      const claimByReport=Object.fromEntries((claims||[]).map(claim=>[claim.report_id,claim]));
       const byReport: Record<string,unknown[]> = {};
       for (const entry of history || []) (byReport[entry.report_id] ||= []).push(entry);
       const items = (reports || []).map(r => ({ report_id:r.id,report_type:r.report_type,item_type:r.item_type,
         description:r.description,location:r.location,occurred_on:r.occurred_on,validation_status:r.validation_status,
-        validation_errors:r.validation_errors,status:r.status,category:r.category,
-        candidate_count:Number(r.retrieval?.result_count || 0),created_at:r.created_at,status_history:byReport[r.id] || [] }));
+        validation_errors:r.validation_errors,status:r.status,category:r.category,photo_url:r.photo_url,tags:r.tags,
+        candidate_count:Number(r.retrieval?.result_count || 0),created_at:r.created_at,status_history:byReport[r.id] || [],claim:claimByReport[r.id]||null }));
       return answer(200,{ok:true,status:'ready',items,total:count || 0,next_offset:offset+items.length<(count || 0) ? offset+items.length : null,
         dry_run:false,ms:Math.round(performance.now()-started),usage});
     }
@@ -241,7 +330,7 @@ Deno.serve(async (request) => {
       if (scoreError) throw new Error('Review scores unavailable');
       const reportIds = [...new Set([...(cases || []).flatMap(c => [c.report_id,c.candidate_id]),...(scores || []).map(s => s.candidate_id)])];
       const { data:reports, error:reportError } = reportIds.length ? await db.from('itemtrace_reports')
-        .select('id,report_type,item_type,description,location,occurred_on,occurred_at,standardized,status').in('id',reportIds) : {data:[],error:null};
+        .select('id,report_type,item_type,description,location,occurred_on,occurred_at,standardized,status,photo_url,tags').in('id',reportIds) : {data:[],error:null};
       if (reportError) throw new Error('Review evidence unavailable');
       const byId = Object.fromEntries((reports || []).map(r => [r.id,r]));
       return answer(200,{ok:true,status:'ready',cases:(cases || []).map(c => ({...c,report:byId[c.report_id],candidate:byId[c.candidate_id],
@@ -252,6 +341,26 @@ Deno.serve(async (request) => {
         || typeof body.reason!=='string' || !body.reason.trim()) return answer(400,{ok:false,status:'error',reasons:['Case, decision, and reason required'],dry_run:false,ms:Math.round(performance.now()-started),usage});
       const {data,error} = await db.rpc('itemtrace_record_match_decision',{p_reviewer:user.id,p_case_id:body.case_id,
         p_decision:body.decision,p_reason:body.reason.trim(),p_recipient_report_id:body.decision==='approved' ? body.recipient_report_id : null});
+      if (error) return answer(409,{ok:false,status:'error',reasons:[error.message],dry_run:false,ms:Math.round(performance.now()-started),usage});
+      return answer(200,{ok:true,...data,pickup_message:body.decision==='approved'?'請帶學生證或身分證到失物招領處領取':null,
+        dry_run:false,ms:Math.round(performance.now()-started),usage});
+    }
+    if (action === 'get_claimable_cases') {
+      const {data:reports,error:reportError}=await db.from('itemtrace_reports')
+        .select('id,item_type').eq('status','awaiting_notification').order('created_at',{ascending:false}).limit(50);
+      if (reportError) throw new Error('Approved report statuses unavailable');
+      const ids=(reports||[]).map(row=>row.id);
+      const {data:cases,error}=ids.length?await db.from('itemtrace_review_cases')
+        .select('id,report_id,candidate_id,recipient_report_id,decided_at').in('report_id',ids).eq('status','approved'):{data:[],error:null};
+      if (error) throw new Error('Approved cases unavailable');
+      const byId=Object.fromEntries((reports||[]).map(row=>[row.id,row]));
+      return answer(200,{ok:true,status:'ready',cases:(cases||[]).sort((a,b)=>String(b.decided_at).localeCompare(String(a.decided_at)))
+        .map(row=>({...row,item_type:byId[row.report_id].item_type})),dry_run:false,ms:Math.round(performance.now()-started),usage});
+    }
+    if (action === 'mark_claimed') {
+      if (typeof body.case_id!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.case_id)
+        || body.identity_checked_in_person!==true) return answer(400,{ok:false,status:'error',reasons:['Approved case and in-person ID confirmation required'],dry_run:false,ms:Math.round(performance.now()-started),usage});
+      const {data,error}=await db.rpc('itemtrace_mark_claimed',{p_reviewer:user.id,p_case_id:body.case_id,p_identity_checked:true});
       if (error) return answer(409,{ok:false,status:'error',reasons:[error.message],dry_run:false,ms:Math.round(performance.now()-started),usage});
       return answer(200,{ok:true,...data,dry_run:false,ms:Math.round(performance.now()-started),usage});
     }

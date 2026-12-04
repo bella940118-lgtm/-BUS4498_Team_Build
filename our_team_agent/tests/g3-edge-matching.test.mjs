@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { analyzeCandidates } from '../supabase/functions/itemtrace-agent/t4.mjs';
+import { skillText, rulesText } from '../supabase/functions/itemtrace-agent/t4-skill/bundled.mjs';
 
-globalThis.Deno = { readTextFile:(url) => readFile(url,'utf8') };
 const standard = { report_type:'lost', category:'bags', normalized_description:'black backpack with a red zipper', colours:['black','red'], location:'Library entrance', occurred_on:'2026-12-01' };
 const candidate = { report_id:'00000000-0000-4000-8000-000000000002', report_type:'found', category:'bags', description:'black bag with red zipper', colours:['black','red'], location:'Library entrance', occurred_on:'2026-12-01' };
 
@@ -31,4 +31,6 @@ test('Edge bundle copy matches the canonical T4 skill and rules', async () => {
     ['../agent/skills/itemtrace-t4-matching/references/scoring-rules.json','../supabase/functions/itemtrace-agent/t4-skill/scoring-rules.json'],
   ];
   for (const [source,bundled] of files) assert.equal(await readFile(new URL(source,import.meta.url),'utf8'),await readFile(new URL(bundled,import.meta.url),'utf8'));
+  assert.equal(skillText,await readFile(new URL(files[0][0],import.meta.url),'utf8'));
+  assert.equal(rulesText,await readFile(new URL(files[1][0],import.meta.url),'utf8'));
 });
