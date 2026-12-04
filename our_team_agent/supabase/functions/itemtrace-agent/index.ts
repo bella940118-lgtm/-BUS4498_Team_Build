@@ -431,7 +431,7 @@ Deno.serve(async (request) => {
       const { error:overdueError } = await db.rpc('itemtrace_mark_overdue_reviews');
       if (overdueError) throw new Error('Could not reconcile overdue reviews');
       const { data:cases, error } = await db.from('itemtrace_review_cases')
-        .select('id,report_id,candidate_id,status,created_at,review_due_at,auto_review_reasons,reversed_at').eq('status','pending').order('created_at',{ascending:true}).limit(50);
+        .select('id,report_id,candidate_id,status,created_at,review_due_at,auto_review_reasons,reversed_at,reversal_reason').eq('status','pending').order('created_at',{ascending:true}).limit(50);
       if (error) throw new Error('Review queue unavailable');
       const { data:scores, error:scoreError } = cases?.length ? await db.from('itemtrace_match_scores')
         .select('report_id,candidate_id,score,plausible,evidence,contradictions,unknowns,model_assessment,rule_version,checked_settings')

@@ -184,7 +184,7 @@ async function refreshReviewQueue() {
     const candidateTags=document.createElement('p'); candidateTags.textContent=`Candidate ${tagSummary(item.candidate?.tags)}`;
     card.append(title,detail,candidate,reportTags,candidateTags,due);
     card.append(evidenceList('Why the agent did not auto-approve',item.auto_review_reasons?.length?
-      item.auto_review_reasons:item.reversed_at?['Reviewer reversed the agent approval']:
+      item.auto_review_reasons:item.reversed_at?[`Reviewer reversed the agent approval: ${item.reversal_reason || 'reason recorded in history'}`]:
       ['This case predates the auto-approval rule; a reviewer must decide.']));
     void appendPrivatePhoto(card,item.report?.photo_url);
     void appendPrivatePhoto(card,item.candidate?.photo_url);
