@@ -9,6 +9,7 @@ import { approvedMatchEmail, approvedFinderEmail, claimConfirmationEmail, foundC
 import { correctionReport, isActiveClarification, latestActiveClarificationCases, permittedCorrectionFields } from './clarification.mjs';
 import { DEFAULT_IMPLAUSIBLE_ITEMS, implausibleItemReason, parseImplausibleItems } from './implausible-items.mjs';
 import { classifyCategory } from './category.mjs';
+import { normalizeDryRunReport } from './dry-run.mjs';
 
 // Deploy with the bundled T4 skill and scoring modules; the Dashboard editor omits static files.
 function validateReport(input: Record<string, unknown> | undefined) {
@@ -361,11 +362,14 @@ Deno.serve(async (request) => {
     const body = await request.json();
     if (body.model !== undefined) return answer(400, { ok: false, status: 'error', reasons: ['Model override is not available outside the G5 test plan'], dry_run: body.dry_run === true, ms: Math.round(performance.now() - started), usage });
     const action = body.action || 'submit_report';
-    const validation = action === 'submit_report' ? validateReport(body.report) : null;
+    const validation = action === 'submit_report' ? validateReport(body.dry_run === true
+      ? normalizeDryRunReport(body.report ?? body) : body.report) : null;
     const reasons = validation ? Object.entries(validation.errors).map(([field, message]) => `${field}: ${message}`) : [];
     if (body.dry_run === true) {
       if (action !== 'submit_report') return answer(400, { ok:false, status:'error', reasons:['Settings cannot change in test mode'], dry_run:true, ms:Math.round(performance.now()-started), usage });
-      return answer(200, { ok: true, status: validation!.status, reasons, dry_run: true, ms: Math.round(performance.now() - started), usage });
+      const suspension=implausibleItemReason(validation!.report.item_type);
+      return answer(200, { ok: true, status: suspension ? 'suspended' : validation!.status,
+        reasons:suspension ? [...reasons,suspension] : reasons, dry_run: true, ms: Math.round(performance.now() - started), usage });
     }
     const projectUrl = Deno.env.get('SUPABASE_URL');
     const key = secretKey();
