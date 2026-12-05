@@ -27,7 +27,7 @@ Students can submit lost or found reports and see only their own reports and the
 
 | # | Tool or application | What the agent uses it for | What it does with it | Most sensitive data it touches | How it connects |
 |---|---|---|---|---|---|
-| 1 | Email service | Sends the "possible match" notification to the student after a reviewer approves the match | Sends with it | Confidential | An API key (in Supabase Secrets) |
+| 1 | Resend | Sends the "possible match" notification to the student after a reviewer approves the match | Sends with it | Confidential | The Supabase Edge Function calls Resend's HTTPS API (`POST https://api.resend.com/emails`) with `RESEND_API_KEY` stored in Supabase Secrets. It sends as `ItemTrace <onboarding@resend.dev>`. |
 
 ## Files people upload
 
