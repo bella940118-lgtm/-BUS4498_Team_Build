@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BUS 4498 Agent Builder Kit</title>
+</head>
+<body>
+<p id="msg" style="font-family:system-ui,sans-serif">Loading the Agent Builder Kit...</p>
+<script>
+fetch('https://raw.githubusercontent.com/bella940118-lgtm/-BUS4498_Team_Build/main/BUS4498_Week11_Agent_Builder_Kit_for_Final_Deliverable__1%20(1).html', {cache:'no-store'})
+  .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.text(); })
+  .then(function(html){ document.open(); document.write(html); document.close(); })
+  .catch(function(e){ document.getElementById('msg').textContent = 'Could not load the Kit file: ' + e.message; });
+</script>
+</body>
+</html>
