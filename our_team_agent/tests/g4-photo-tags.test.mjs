@@ -31,3 +31,17 @@ test('photo vision call sends only the image and stores structured AI sourced ta
   ]);
   assert.deepEqual(usage,{model:'gpt-4.1-mini',input_tokens:15,output_tokens:12});
 });
+
+test('photo vision call uses the selected test model in the request and usage', async () => {
+  let payload;
+  const usage={model:'none',input_tokens:0,output_tokens:0};
+  await analyzePhoto({bytes:new Uint8Array([137,80,78,71]).buffer,mime:'image/png',apiKey:'test-key',usage,
+    model:'gpt-6-sol',reserve:async()=>true,fetchImpl:async (_url,options)=>{
+      payload=JSON.parse(options.body);
+      return {ok:true,json:async()=>({usage:{input_tokens:5,output_tokens:3},output:[{content:[{
+        type:'output_text',text:JSON.stringify({color:null,category:null,shape_style:null,brand_model:null,distinctive_features:[]})
+      }]}]})};
+    }});
+  assert.equal(payload.model,'gpt-6-sol');
+  assert.deepEqual(usage,{model:'gpt-6-sol',input_tokens:5,output_tokens:3});
+});

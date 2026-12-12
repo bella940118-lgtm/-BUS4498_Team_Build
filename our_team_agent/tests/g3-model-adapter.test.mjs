@@ -23,6 +23,17 @@ test('ambiguity adapter sends descriptions only and records model usage', async 
   assert.deepEqual(usage,{model:'gpt-4.1-mini',input_tokens:42,output_tokens:15});
 });
 
+test('ambiguity adapter uses the selected test model in the request and usage', async () => {
+  let payload;
+  const usage = {model:'none',input_tokens:0,output_tokens:0};
+  await assessAmbiguousDescriptions({apiKey:'synthetic-test-key',description:'red clasp',candidates:[candidate],usage,
+    model:'gpt-6-sol',reserve:async()=>true,fetchImpl:async (_url,options)=>{
+      payload=JSON.parse(options.body);return response;
+    }});
+  assert.equal(payload.model,'gpt-6-sol');
+  assert.deepEqual(usage,{model:'gpt-6-sol',input_tokens:42,output_tokens:15});
+});
+
 test('ambiguity adapter retries temporary failure once within the call budget', async () => {
   let calls=0, reservations=0;
   await assessAmbiguousDescriptions({apiKey:'synthetic-test-key',description:'red clasp',candidates:[candidate],usage:{model:'none',input_tokens:0,output_tokens:0},

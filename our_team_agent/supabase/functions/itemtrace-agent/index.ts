@@ -3,6 +3,7 @@ import { analyzeCandidates } from './t4.mjs';
 import { applyAutoApproval, needsAutoApprovalKeywordJudgment } from './auto-approve.mjs';
 import { assessAmbiguousDescriptions } from './ambiguity.mjs';
 import { analyzePhoto, parseUserTags } from './photo-tags.mjs';
+import { selectModel } from './model-selection.mjs';
 import { publicBoardItem } from './public-board.mjs';
 import { loadDeskInfo } from './desk-info.mjs';
 import { approvedMatchEmail, approvedFinderEmail, claimConfirmationEmail, foundCandidateEmail, thankYouEmail, safeItemName, sendRecordedEmail } from './email.mjs';
@@ -183,7 +184,7 @@ async function notifyThankYou(db: ReturnType<typeof createClient>,caseId:string,
 }
 
 async function analyzeReport(db: ReturnType<typeof createClient>, reportId: string,
-  usage: {model:string;input_tokens:number;output_tokens:number}) {
+  usage: {model:string;input_tokens:number;output_tokens:number}, model = 'gpt-4.1-mini') {
   const settings = await loadSettings(db);
   if (settings.paused.enabled || !settings.matching_enabled.enabled) {
     const {data,error} = await db.rpc('itemtrace_apply_analysis',{p_report_id:reportId,p_scores:[],p_top_candidate_id:null,p_rule_version:'',p_error:null});
@@ -195,8 +196,8 @@ async function analyzeReport(db: ReturnType<typeof createClient>, reportId: stri
   try {
     const result = await analyzeCandidates(record,Number(settings.review_threshold.decimal_value),
       (description: string, candidates: Array<Record<string,unknown>>) => assessAmbiguousDescriptions({
-        apiKey:Deno.env.get('OPENAI_API_KEY'),description,candidates,usage,
-        reserve:async () => { const {data,error} = await db.rpc('itemtrace_reserve_ai_call',{p_report_id:reportId,p_model:'gpt-4.1-mini',p_task:'ambiguity'});
+        apiKey:Deno.env.get('OPENAI_API_KEY'),description,candidates,usage,model,
+        reserve:async () => { const {data,error} = await db.rpc('itemtrace_reserve_ai_call',{p_report_id:reportId,p_model:model,p_task:'ambiguity'});
           if (error) throw new Error('Could not check T4 model-call limit'); return data===true; },
       }));
     const topScore=result.scores.find(row=>row.report_id===result.top_candidate_id);
@@ -209,9 +210,9 @@ async function analyzeReport(db: ReturnType<typeof createClient>, reportId: stri
           apiKey:Deno.env.get('OPENAI_API_KEY'),
           description:`Item type: ${record.standardized.original?.item_type||''}; Description: ${record.standardized.normalized_description||''}`,
           candidates:[{report_id:topCandidate.report_id,
-            description:`Item type: ${topCandidate.item_type||''}; Description: ${topCandidate.description||''}`}],usage,purpose:'item_keyword',
+            description:`Item type: ${topCandidate.item_type||''}; Description: ${topCandidate.description||''}`}],usage,model,purpose:'item_keyword',
           reserve:async()=>{const {data,error}=await db.rpc('itemtrace_reserve_ai_call',{
-            p_report_id:reportId,p_model:'gpt-4.1-mini',p_task:'ambiguity'});
+            p_report_id:reportId,p_model:model,p_task:'ambiguity'});
             if (error) throw new Error('Could not check T4 model-call limit');return data===true;},
         });
         keywordAssessment=judgments[topCandidate.report_id]||null;
@@ -251,7 +252,7 @@ async function analyzeReport(db: ReturnType<typeof createClient>, reportId: stri
 }
 
 async function processReport(db: ReturnType<typeof createClient>, reportId: string,
-  usage: {model:string;input_tokens:number;output_tokens:number}) {
+  usage: {model:string;input_tokens:number;output_tokens:number}, model = 'gpt-4.1-mini') {
   const { data:report, error:readError } = await db.from('itemtrace_reports')
     .select('id,report_type,item_type,description,location,occurred_on,occurred_at,contact_method,contact_value,validation_status,status,created_at,photo_url,tags,photo_tagged_at,category')
     .eq('id',reportId).single();
@@ -269,8 +270,8 @@ async function processReport(db: ReturnType<typeof createClient>, reportId: stri
       const {data:file,error:downloadError}=await db.storage.from('itemtrace-photos').download(path);
       if (downloadError || !file) throw new Error('T2 photo is unavailable');
       const mime=path.endsWith('.png')?'image/png':'image/jpeg';
-      const aiTags=await analyzePhoto({bytes:await file.arrayBuffer(),mime,apiKey:Deno.env.get('OPENAI_API_KEY'),usage,
-        reserve:async()=>{const {data,error}=await db.rpc('itemtrace_reserve_ai_call',{p_report_id:reportId,p_model:'gpt-4.1-mini',p_task:'photo_tags'});
+      const aiTags=await analyzePhoto({bytes:await file.arrayBuffer(),mime,apiKey:Deno.env.get('OPENAI_API_KEY'),usage,model,
+        reserve:async()=>{const {data,error}=await db.rpc('itemtrace_reserve_ai_call',{p_report_id:reportId,p_model:model,p_task:'photo_tags'});
           if (error) throw new Error('T2 could not check model-call limit');return data===true;}});
       report.tags=[...(report.tags||[]),...aiTags];
       const {error:tagError}=await db.from('itemtrace_reports').update({tags:report.tags,photo_tagged_at:new Date().toISOString()}).eq('id',reportId);
@@ -310,7 +311,7 @@ async function processReport(db: ReturnType<typeof createClient>, reportId: stri
   if (error) throw new Error('Could not save processing result');
   if (data.status==='waiting_paused') return { ...data, standardized:null, retrieval:null };
   if (status==='awaiting_analysis' && data.status==='awaiting_analysis') {
-    const analysis = await analyzeReport(db,reportId,usage);
+    const analysis = await analyzeReport(db,reportId,usage,model);
     if (report.report_type==='found' && analysis.status==='awaiting_review') {
       try { await notifyNewFound(db,reportId,analysis.candidate_id || analysis.analysis?.top_candidate_id); }
       catch { /* The report remains in review; the mail queue retains a failed attempt when possible. */ }
@@ -360,13 +361,16 @@ Deno.serve(async (request) => {
   try {
     if (Number(request.headers.get('content-length') || 0) > 16000) return answer(413, { ok: false, status: 'error', reasons: ['Request too large'], dry_run: false, ms: Math.round(performance.now() - started), usage });
     const body = await request.json();
-    if (body.model !== undefined) return answer(400, { ok: false, status: 'error', reasons: ['Model override is not available outside the G5 test plan'], dry_run: body.dry_run === true, ms: Math.round(performance.now() - started), usage });
+    const selected = selectModel(body);
+    if (!selected.ok) return answer(400, { ok: false, status: 'error', reasons: [selected.reason], dry_run: body.dry_run === true, ms: Math.round(performance.now() - started), usage });
+    const model = selected.model;
     const action = body.action || 'submit_report';
     const validation = action === 'submit_report' ? validateReport(body.dry_run === true
       ? normalizeDryRunReport(body.report ?? body) : body.report) : null;
     const reasons = validation ? Object.entries(validation.errors).map(([field, message]) => `${field}: ${message}`) : [];
     if (body.dry_run === true) {
       if (action !== 'submit_report') return answer(400, { ok:false, status:'error', reasons:['Settings cannot change in test mode'], dry_run:true, ms:Math.round(performance.now()-started), usage });
+      usage.model = model;
       const suspension=implausibleItemReason(validation!.report.item_type);
       return answer(200, { ok: true, status: suspension ? 'suspended' : validation!.status,
         reasons:suspension ? [...reasons,suspension] : reasons, dry_run: true, ms: Math.round(performance.now() - started), usage });
@@ -431,7 +435,7 @@ Deno.serve(async (request) => {
       if (error) return answer(503, { ok:false, status:'error', reasons:['Could not save report; retry with the same request ID'], dry_run:false, ms:Math.round(performance.now()-started), usage });
       let processing = null;
       if (validation!.status === 'valid' && ['validated','waiting_paused','waiting_matching'].includes(data.status)) {
-        try { processing = await processReport(db,data.report_id,usage); }
+        try { processing = await processReport(db,data.report_id,usage,model); }
         catch { return answer(503,{ ok:false, status:'error', report_id:data.report_id, reasons:['Report saved, but processing could not finish; reviewer follow-up required'], dry_run:false, ms:Math.round(performance.now()-started), usage }); }
       }
       const desk=validation!.report.report_type==='found' ? await loadDeskInfo(db).catch(()=>null) : null;
