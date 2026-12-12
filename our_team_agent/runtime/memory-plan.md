@@ -7,8 +7,13 @@ Written in plain words with the BUS 4498 Agent Builder Kit. Our AI assistant des
 | # | What | Kind | Where it lives | Who can change it | When it expires |
 |---|---|---|---|---|---|
 | 1 | The validation and matching rules: required fields, the allowed item categories and colours, and the match score thresholds | Knowledge it reads | A file only we change | Only the builders | Never |
-| 2 | Every lost and found report and its status, the possible matches, the reviewer's decision, and the notifications sent | What happened | A table the agent writes | The agent itself | After a date or deadline |
-| 3 | Lessons learned from reviewers' decisions — which possible matches they rejected, and why | Lessons it learns | A lessons table the agent writes | The agent, from a trusted outcome | When a person switches it off |
+| 2 | Every lost and found report and its status, the possible matches, the reviewer's decision, and the notifications sent | What happened | A table the agent writes | The agent itself | 90 days after the report's last activity (intended; not currently enforced) |
+| 3 | Lessons learned from reviewers' decisions — which possible matches they rejected, and why | Lessons it learns | A lessons table the agent writes | The agent, from a trusted outcome | 90 days after the lesson is learned (intended; not currently enforced) |
+
+## Retention policy
+
+- **Intended policy:** Retain reports, possible matches, review decisions, notification records, and lessons for 90 days after the relevant report's last activity or the lesson's creation, then archive or delete them through an approved retention process.
+- **Current enforcement:** The current migrations and Edge Function do not implement a 90-day expiry field, scheduled retention job, archive routine, or general report-retention cleanup. This 90-day policy is documented intent only; it is not currently enforced.
 
 ## Lessons it learns
 

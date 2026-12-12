@@ -39,7 +39,7 @@ Written in plain words with the BUS 4498 Agent Builder Kit. Our AI assistant bui
 | # | Never | Where it is enforced |
 |---|---|---|
 | 1 | Send a notification for a match that no reviewer approved | Code and a database rule |
-| 2 | Show one student's contact details to another student | Code |
+| 2 | Let a student access another student's private report or contact information | Database row-level security policies `itemtrace_own_report_read` on `itemtrace_reports`, `itemtrace_owner_correction_read` on `itemtrace_report_corrections`, and `itemtrace_owner_audit_read` on `itemtrace_report_audit`, together with restricted column grants and owner-scoped Edge reads |
 | 3 | Change or override a reviewer's decision | A database rule |
 | 4 | Delete a report or any other record | Code and a database rule |
 | 5 | Send the same notification twice for the same match | A database rule |
